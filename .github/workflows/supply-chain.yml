@@ -1,0 +1,25 @@
+name: supply-chain
+
+# The supply-chain gate (leanish/leanish-development): compares a pull request's base and head against one advisory
+# snapshot, and scans main. See https://github.com/leanish/leanish-development.
+
+on:
+  pull_request:
+    # `edited` covers a retargeted base, which changes what the gate compares against.
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * *" # an odd minute: GitHub delays or drops scheduled runs on the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  supply-chain:
+    uses: leanish/leanish-development/.github/workflows/supply-chain.yml@d643dc3b84b2ac9592325a88d7dd20e54e76b3d1 # v0.11.1
+    permissions:
+      contents: read
+    with:
+      java-version: "25"
