@@ -1,0 +1,16 @@
+# Gradle
+.gradle/
+build/
+
+# IDE
+.idea/
+
+# OS
+.DS_Store
+
+# Local working notes
+specs/
+
+# Other
+.claude/
+.kotlin/
