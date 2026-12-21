@@ -476,5 +476,22 @@ class RotationAwareSecretExecutorTest {
             assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
             assertThat(scenario.takeLog()).containsExactly("latestRetrieved", "freshSuccess v2", "notify v2");
         }
+
+        @Test
+        void asksTheStoreOnEachRunWhenItFailsAfterTheInterval() throws Exception {
+            scenario.rotate();
+            SecretExecutor<SimpleSecret> executor =
+                    scenario.rotationAware(service -> service.refreshInterval(Duration.ofMinutes(5)));
+            executor.run(Scenario.rejecting());
+            scenario.clock().advance(Duration.ofMinutes(5));
+
+            for (int run = 0; run < 2; run++) {
+                IllegalStateException failure = new IllegalStateException("throttled");
+                scenario.store().failNext(Scenario.SECRET, failure);
+                assertThatThrownBy(() -> executor.run(Scenario.rejecting())).isSameAs(failure);
+            }
+
+            assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+        }
     }
 }

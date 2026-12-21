@@ -56,8 +56,8 @@ Don't build an executor per request, and don't keep the value outside the action
 | `RawSecret` | anything, not parsed |
 | your own class | an object Jackson can bind, with snake_case names |
 
-A payload has to be one JSON object without repeated keys, and the built-in types' keys have to be strings. Other keys are
-ignored. A payload that doesn't fit fails with `InvalidSecretFormatException`: at `build()` for an inline value, on first
+A payload has to be one JSON object without repeated keys, and the built-in types' values have to be strings. The map has
+all the keys, and the other types ignore those they don't know. A payload that doesn't fit fails with `InvalidSecretFormatException`: at `build()` for an inline value, on first
 use for a stored one.
 
 ### Recovering from a rotation
@@ -99,7 +99,7 @@ An executor without `withAutoUpdateOn` keeps its version until it is refreshed:
   If the store fails then, an executor without `withAutoUpdateOn` carries on with the version it has. One with it has
   already dropped its version, so its runs fail until the store answers.
 
-Fetches of the same secret at the same time share one store call. `minRefetchInterval` also reuses an answer, even a
+Runs that read the same version of a secret at the same time share one store call. `minRefetchInterval` also reuses an answer, even a
 failure, for a while after it; it is zero by default.
 
 ### Listeners

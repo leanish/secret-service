@@ -42,7 +42,8 @@ public interface SecretLifecycleListener {
     default void onUpdateListenerFailure(String secretName, RedactedException failure) { }
 
     /**
-     * A refresh due by time failed and the executor keeps the version it holds.
+     * A refresh due by time failed, in an executor that keeps its version then. One that recovers from rotations drops its
+     * version first, so there the failure reaches the run and not this method.
      *
      * @param failure stands in for the original exception
      */

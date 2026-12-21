@@ -100,8 +100,8 @@ public final class HmacJwtGenerator<K> {
     private byte[] sign(String unsigned, JwtSecret secret, String propertyName) {
         byte[] key = secret.getSecret().getBytes(StandardCharsets.UTF_8);
         if (secret.getSecret().isBlank() || key.length < options.minKeyBytes) {
-            throw new IllegalStateException("The signing key is blank or has fewer than " + options.minKeyBytes
-                    + " bytes: " + propertyName);
+            throw new IllegalStateException(
+                    "The signing key is blank or too short, the minimum is " + options.minKeyBytes + " bytes: " + propertyName);
         }
         try {
             Mac mac = Mac.getInstance(ALGORITHM);
@@ -159,12 +159,12 @@ public final class HmacJwtGenerator<K> {
 
         /** The {@code iss} claim. */
         public Options withIssuer(String issuer) {
-            return new Options(timeToLive, Optional.of(issuer), audience, clock, minKeyBytes);
+            return new Options(timeToLive, Optional.of(Objects.requireNonNull(issuer, "issuer")), audience, clock, minKeyBytes);
         }
 
         /** The {@code aud} claim. */
         public Options withAudience(String audience) {
-            return new Options(timeToLive, issuer, Optional.of(audience), clock, minKeyBytes);
+            return new Options(timeToLive, issuer, Optional.of(Objects.requireNonNull(audience, "audience")), clock, minKeyBytes);
         }
 
         /** What tokens are dated with. The system's UTC clock by default. */
