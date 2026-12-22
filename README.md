@@ -201,7 +201,7 @@ stored secrets, so keep secret values out of names. What others make isn't cover
 ## Listeners
 
 - `withUpdateListener` is for installing the value somewhere else, such as a session signing key. It gets the first
-  value and is called again when the value changes. If it fails, it isn't called again until the next change. Other
+  value and is called again when its content changes. If it fails, it isn't called again until the next change. Other
   threads may already be using the value while it runs.
 - `lifecycleListener` on the service hears about the reads, uses and rejections of stored secrets, without values.
   `CountingLifecycleListener` turns them into counters for any metrics library; with Micrometer:
@@ -225,9 +225,10 @@ String token = tokens.generate("web", Target.ORDERS);
 ```
 
 Each call signs a token, with the subject it is given, that lasts 5 minutes. `HmacJwtGenerator.Options` changes that
-and adds an issuer or an audience. Blank keys, and those shorter than 64 bytes in UTF-8, are refused, as
-[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518#section-3.2) requires for HS512. `Options.withMinKeyBytes` lowers
-that: use it only for keys already in use.
+and adds an issuer or an audience. Blank keys are refused, and so
+are those shorter than 64 bytes in UTF-8, the minimum of
+[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518#section-3.2) for HS512. `Options.withMinKeyBytes` lowers that minimum:
+use it only for keys already in use.
 
 The generator can't know that a service rejected a token, so refresh stored keys by time or by name when they rotate. A
 key in the property itself needs a new generator.
