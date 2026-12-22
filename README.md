@@ -9,7 +9,8 @@ rotated in an external store such as AWS Secrets Manager.
 - Values are parsed into types whose `toString` shows nothing, and the library's own exceptions and events never carry them.
   What others make isn't covered: your action's exceptions, and the store's for the run that calls it, reach the caller as
   they are, also as suppressed ones, and your own secret types decide what they print. Runs that share or reuse a failed
-  read get a `SecretStoreException` instead, with only the class name and the stack trace of the store's.
+  read get a `SecretStoreException` instead, with only the class name of the store's and, when it can be copied, its stack
+  trace, which names only code unless it was set by hand.
 
 It only reads secrets. Creating and rotating them is up to the store, and what the action does with the value is up to the
 caller: the library can't stop an action from copying it.

@@ -68,37 +68,43 @@ final class StoreFetcher {
         }
 
         private Answer callStore() {
-            Optional<StoredSecret> secret;
-            Instant finished;
             try {
-                secret = switch (key.stage()) {
+                Optional<StoredSecret> secret = askStore();
+                return new Answer(secret, finish(), order);
+            } finally {
+                // Later fetches can only reuse what has a finishing time: anything else would look unfinished forever.
+                if (finishedAt == null) {
+                    fetches.remove(key, this);
+                }
+            }
+        }
+
+        private Optional<StoredSecret> askStore() {
+            try {
+                return switch (key.stage()) {
                     case CURRENT -> store.getCurrent(key.secretName());
                     case PREVIOUS -> store.getPrevious(key.secretName());
                 };
-            } finally {
-                finished = finish();
+            } catch (Exception e) {
+                finishWithoutFailing();
+                throw e;
             }
-            return new Answer(secret, finished, order);
+        }
+
+        private void finishWithoutFailing() {
+            try {
+                finish();
+            } catch (RuntimeException e) {
+                // The clock failed after the store did, and the store's exception is the one to tell.
+            }
         }
 
         private Instant finish() {
-            Instant now = readClock();
-            if (minRefetchInterval.isZero()) {
-                // Nothing may reuse the answer, whatever the clock does next, nor keep its payload in memory.
-                fetches.remove(key, this);
+            Instant now = clock.instant();
+            if (!minRefetchInterval.isZero()) {
+                finishedAt = now;
             }
-            finishedAt = now;
             return now;
-        }
-
-        /** Without a finishing time the call would look unfinished forever, so nothing may find it if the clock fails. */
-        private Instant readClock() {
-            try {
-                return clock.instant();
-            } catch (RuntimeException e) {
-                fetches.remove(key, this);
-                throw e;
-            }
         }
     }
 }

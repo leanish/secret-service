@@ -15,23 +15,22 @@ import java.time.ZoneOffset;
 final class TestClock extends Clock {
 
     private volatile Instant now = Instant.parse("2026-06-01T12:00:00Z");
-    private volatile boolean failsNext;
+    private volatile Runnable beforeNextReading = () -> { };
 
     void advance(Duration by) {
         now = now.plus(by);
     }
 
-    /** Makes the next reading fail. */
-    void failNext() {
-        failsNext = true;
+    /** Does this once, on the reading thread, before the next reading. */
+    void beforeNextReading(Runnable action) {
+        beforeNextReading = action;
     }
 
     @Override
     public Instant instant() {
-        if (failsNext) {
-            failsNext = false;
-            throw new IllegalStateException("the clock is broken");
-        }
+        Runnable action = beforeNextReading;
+        beforeNextReading = () -> { };
+        action.run();
         return now;
     }
 

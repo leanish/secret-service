@@ -94,11 +94,46 @@ class StoreFetcherTest {
     void callsAgainAfterTheClockFailed(int minRefetchSeconds) {
         answer.countDown();
         StoreFetcher fetcher = new StoreFetcher(store(() -> { }), Duration.ofSeconds(minRefetchSeconds), clock);
-        clock.failNext();
+        clock.beforeNextReading(() -> {
+            throw new IllegalStateException("the clock is broken");
+        });
         assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).hasMessage("the clock is broken");
+        clock.beforeNextReading(() -> {
+            throw new StackOverflowError();
+        });
+        assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
 
         assertThat(fetcher.fetch("a", Stage.CURRENT).secret()).isPresent();
 
+        assertThat(calls).hasValue(3);
+    }
+
+    @Test
+    void reportsTheStoresFailureWhenTheClockFailsToo() {
+        answer.countDown();
+        IllegalStateException failure = new IllegalStateException("access denied");
+        StoreFetcher fetcher = new StoreFetcher(store(() -> {
+            throw failure;
+        }), Duration.ofMinutes(1), clock);
+
+        for (int i = 0; i < 2; i++) {
+            clock.beforeNextReading(() -> {
+                throw new IllegalStateException("the clock is broken");
+            });
+            assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isSameAs(failure);
+        }
+        assertThat(calls).hasValue(2);
+    }
+
+    @Test
+    void callsAgainAfterAnErrorOfTheStore() {
+        answer.countDown();
+        StoreFetcher fetcher = new StoreFetcher(store(() -> {
+            throw new StackOverflowError();
+        }), Duration.ofMinutes(1), clock);
+
+        assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
+        assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
         assertThat(calls).hasValue(2);
     }
 
