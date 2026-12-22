@@ -80,13 +80,13 @@ A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set
 `Database` uses the stored secret `prod/database`, whose value has the same format. Any other value is the secret
 itself.
 
-Whatever starts with the prefix is sent to the store as a name, so choose one that no secret in a property can start
-with; only a `RawSecret` could. The other way round, a reference with a mistake in its prefix makes `build()` fail,
-because it isn't JSON, but a `RawSecret` takes it as the secret.
+What follows the prefix is sent to the store as a name, so choose a prefix that no secret in a property can start with;
+only a `RawSecret` could. The other way round, a reference with a mistake in its prefix is read as the secret: a
+`RawSecret` takes it, and the other types fail at `build()` because it isn't JSON.
 
 The property is read when the executor is built. A secret in the property itself is parsed then, and never changes for
-that executor. A stored one is read on the first run, or before it by a refresh by hand, so building never fails because
-of the store. A change to the property needs a new executor.
+that executor. A stored one is read on the first run, or before it by a refresh by hand if the executor has no
+`withAutoUpdateOn`, so building never fails because of the store. A change to the property needs a new executor.
 
 `AwsSecretsManagerStore` takes a name or a full ARN, and reads the versions `AWSCURRENT` and `AWSPREVIOUS`. `create()`
 uses the SDK's default region and credentials, and gives each
@@ -131,9 +131,10 @@ login.run(credentials -> {
 });
 ```
 
-After such a failure of a stored secret the action runs once more: with the version another run has found meanwhile, if
-there is one, or else with the store's current version or, only if that is the one that failed, with the previous one.
-Whatever succeeds is used from then on, the previous version included, until it is rejected or refreshed.
+After such a failure of a stored secret the action can run once more: with the version another run has found meanwhile,
+if there is one, or else with the store's current version or, only if that is the one that failed, with a different
+previous one. The version that succeeds is normally used from then on, the previous one included, until it is rejected
+or refreshed; a refresh during the retry wins over it.
 
 - **The whole action has to be safe to run twice.**
 - **Throw that exception only when the secret was rejected.** A timeout or a missing permission says nothing about it.
@@ -141,10 +142,11 @@ Whatever succeeds is used from then on, the previous version included, until it 
 - **Don't use this for decryption.** Failing to decrypt says nothing about a rotation, and the previous version could
   bring back a key that was removed on purpose.
 
-If there is no other version, or the secret is in the property itself, `run` throws the action's exception. If reading
+If there is no version to try, or the secret is in the property itself, `run` throws the action's exception. If reading
 one failed, that exception has the failure as a suppressed one. If the second attempt fails, `run` throws its exception,
 with the first one suppressed. In all of these the rejected version of a stored secret is forgotten, and the next run
-asks the store again, unless another run has found one that works.
+asks for the current one again (within `minRefetchInterval`, it can get the same answer), unless another run has found
+one that works.
 
 ## Refreshing
 
@@ -185,8 +187,8 @@ from before a rotation, so keep it shorter than the refresh interval. It is zero
 
 ### What can show a secret
 
-The built-in types' `toString` shows no value, and the library's own exceptions and events never carry one. What others
-make isn't covered:
+The built-in types' `toString` shows no value. The library's exceptions and events do show the names of properties and
+stored secrets, so keep secret values out of names. What others make isn't covered:
 
 - your action's exceptions, and the store's for the run that calls it, reach the caller as they are, also as causes or
   suppressed ones, so check that they don't quote the secret, as an HTTP client's can do with a URL.
@@ -199,8 +201,8 @@ make isn't covered:
 ## Listeners
 
 - `withUpdateListener` is for installing the value somewhere else, such as a session signing key. It gets the first
-  value and each different one after it, once each, even if it fails. Other threads may already be using the value while
-  it runs.
+  value and is called again when the value changes. If it fails, it isn't called again until the next change. Other
+  threads may already be using the value while it runs.
 - `lifecycleListener` on the service hears about the reads, uses and rejections of stored secrets, without values.
   `CountingLifecycleListener` turns them into counters for any metrics library; with Micrometer:
 
@@ -223,7 +225,7 @@ String token = tokens.generate("web", Target.ORDERS);
 ```
 
 Each call signs a token, with the subject it is given, that lasts 5 minutes. `HmacJwtGenerator.Options` changes that
-and adds an issuer or an audience. Keys shorter than 64 bytes are refused, as
+and adds an issuer or an audience. Blank keys, and those shorter than 64 bytes in UTF-8, are refused, as
 [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518#section-3.2) requires for HS512. `Options.withMinKeyBytes` lowers
 that: use it only for keys already in use.
 
