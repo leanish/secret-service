@@ -9,11 +9,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +66,17 @@ class TestSecretServiceTest {
     }
 
     @Test
+    void refusesAMapOfAnythingButStrings() {
+        for (Map<?, ?> map : List.of(Map.of("port", 5432), Map.of(5432, "port"))) {
+            SecretService service = TestSecretService.ofValue(map);
+
+            assertThatIllegalArgumentException().isThrownBy(() -> service.executorBuilderFor("database").build())
+                    .withMessageContaining("map of strings").withMessageNotContaining("5432");
+            assertThat(service.executorBuilderFor("database", Map.class).build()).isNotNull();
+        }
+    }
+
+    @Test
     void neverRetriesNorRefreshes() {
         SecretExecutorBuilder<SimpleSecret> builder = TestSecretService.ofValue(SECRET)
                 .executorBuilderFor("orders", SimpleSecret.class)
@@ -94,6 +107,20 @@ class TestSecretServiceTest {
         assertThat(notified).hasSize(1);
         second.updateLatest();
         assertThat(notified).hasSize(2);
+    }
+
+    @Test
+    void refusesToBeUsedByItsOwnUpdateListener() {
+        AtomicReference<SecretExecutor<SimpleSecret>> self = new AtomicReference<>();
+        List<Throwable> failures = new ArrayList<>();
+        self.set(TestSecretService.ofValue(SECRET).executorBuilderFor("orders", SimpleSecret.class)
+                .withUpdateListener(secret -> failures.add(catchThrowable(() -> self.get().run(used -> used))))
+                .build());
+
+        self.get().updateLatest();
+
+        assertThat(failures).singleElement().isInstanceOf(IllegalStateException.class);
+        assertThat(self.get().<SimpleSecret, RuntimeException>run(used -> used)).isSameAs(SECRET);
     }
 
     @Test

@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 
 import io.github.leanish.secretservice.Scenario.Rejected;
 
@@ -79,6 +81,36 @@ class RotationAwareSecretExecutorTest {
         assertThat(self.get().run(Scenario.rejecting())).isEqualTo("v1");
 
         assertThat(failures).hasSize(2).hasOnlyElementsOfType(IllegalStateException.class);
+    }
+
+    /** Without the refusal, the run inside the listener would wait for the read that is calling the listener. */
+    @Test
+    @Timeout(value = 30, threadMode = ThreadMode.SEPARATE_THREAD)
+    void refusesToBeUsedByALifecycleListenerItIsReportingTo() throws Exception {
+        AtomicReference<SecretExecutor<SimpleSecret>> self = new AtomicReference<>();
+        List<Throwable> failures = new ArrayList<>();
+        SecretLifecycleListener listener = new SecretLifecycleListener() {
+            @Override
+            public void onLatestRetrieved(String secretName) {
+                failures.add(catchThrowable(() -> self.get().run(Scenario.rejecting("v1"))));
+            }
+
+            @Override
+            public void onCachedFailure(SecretVersionInfo version) {
+                failures.add(catchThrowable(() -> self.get().updateLatest()));
+            }
+        };
+        self.set(scenario.serviceBuilder().lifecycleListener(listener).build()
+                .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class)
+                .withAutoUpdateOn(Rejected.class)
+                .build());
+        scenario.rotate();
+        self.get().run(Scenario.rejecting());
+        scenario.rotate();
+
+        assertThat(self.get().run(Scenario.rejecting("v1"))).isEqualTo("v2");
+
+        assertThat(failures).hasSize(3).hasOnlyElementsOfType(IllegalStateException.class);
     }
 
     @Test

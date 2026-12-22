@@ -12,11 +12,14 @@ import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -59,12 +62,43 @@ class SecretServiceTest {
     }
 
     @Test
-    void logsAFailureOfTheLifecycleListener() {
+    void logsAFailureOfTheLifecycleListenerWithoutWhatItSays() {
         List<LogRecord> logged = new ArrayList<>();
+        IllegalStateException failure = new IllegalStateException(
+                "message with s3cr3t", new IllegalArgumentException("cause with s3cr3t"));
+        failure.addSuppressed(new IllegalArgumentException("suppressed with s3cr3t"));
+
+        useWithAFailingLifecycleListener(failure, logged::add);
+
+        assertThat(logged).singleElement().satisfies(entry -> {
+            assertThat(entry.getLevel()).isEqualTo(Level.WARNING);
+            StringWriter printed = new StringWriter();
+            entry.getThrown().printStackTrace(new PrintWriter(printed));
+            assertThat(entry.getMessage() + printed)
+                    .contains(IllegalStateException.class.getName(), "at " + SecretServiceTest.class.getName())
+                    .doesNotContain("s3cr3t");
+        });
+    }
+
+    @Test
+    void carriesOnWhenLoggingFailsToo() {
+        List<LogRecord> logged = new ArrayList<>();
+
+        String used = useWithAFailingLifecycleListener(new IllegalStateException("broken"), entry -> {
+            logged.add(entry);
+            throw new IllegalStateException("the disk is full");
+        });
+
+        assertThat(used).isEqualTo("v1");
+        assertThat(logged).hasSize(1);
+    }
+
+    /** Runs an action while the listener throws this exception once and the log goes to the given consumer. */
+    private String useWithAFailingLifecycleListener(RuntimeException failure, Consumer<LogRecord> log) {
         Handler handler = new Handler() {
             @Override
             public void publish(LogRecord entry) {
-                logged.add(entry);
+                log.accept(entry);
             }
 
             @Override
@@ -76,24 +110,18 @@ class SecretServiceTest {
         Logger logger = Logger.getLogger(SecretLifecycleListener.class.getName());
         logger.addHandler(handler);
         logger.setUseParentHandlers(false);
-        IllegalStateException failure = new IllegalStateException("the metrics library is broken");
         try {
             scenario.rotate();
-            scenario.serviceBuilder().lifecycleListener(new SecretLifecycleListener() {
+            return scenario.serviceBuilder().lifecycleListener(new SecretLifecycleListener() {
                 @Override
                 public void onLatestRetrieved(String secretName) {
                     throw failure;
                 }
-            }).build().executorBuilderFor("any", SimpleSecret.class).build().updateLatest();
+            }).build().executorBuilderFor("any", SimpleSecret.class).build().run(SimpleSecret::getSecret);
         } finally {
             logger.removeHandler(handler);
             logger.setUseParentHandlers(true);
         }
-
-        assertThat(logged).singleElement().satisfies(entry -> {
-            assertThat(entry.getLevel()).isEqualTo(Level.WARNING);
-            assertThat(entry.getThrown()).isSameAs(failure);
-        });
     }
 
     @Test
@@ -257,6 +285,19 @@ class SecretServiceTest {
             assertThat(notified).containsExactly("first v1", "first v2", "second v2");
             assertThat(List.of(first, second)).allSatisfy(executor -> assertThat(
                     executor.<String, RuntimeException>run(SimpleSecret::getSecret)).isEqualTo("v2"));
+        }
+
+        @Test
+        void refreshesAnExecutorBuiltDuringARefreshTheNextTime() {
+            scenario.rotate();
+            List<SecretExecutor<SimpleSecret>> builtMeanwhile = new ArrayList<>();
+            SecretExecutor<SimpleSecret> executor = executor(secret -> builtMeanwhile.add(executor(other -> { })));
+
+            assertThat(service.updateLatest(Scenario.SECRET)).isEqualTo(1);
+
+            assertThat(builtMeanwhile).hasSize(1);
+            assertThat(service.updateLatest(Scenario.SECRET)).isEqualTo(2);
+            assertThat(executor).isNotNull();
         }
 
         @Test

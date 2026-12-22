@@ -37,7 +37,7 @@ final class SecretSource<T> {
         SecretVersion<T> version = answer.secret()
                 .map(this::parse)
                 .orElseThrow(() -> new UnknownSecretException(secretName));
-        timer.restart(answer.fetchedAt());
+        timer.restart(answer);
         events.latestRetrieved(secretName);
         return version;
     }

@@ -8,7 +8,9 @@ package io.github.leanish.secretservice;
 /**
  * Receives what every executor of a service does, without secret values, for example to count it
  * ({@link CountingLifecycleListener}). Called synchronously and possibly by several threads at once, so it should be
- * quick. An exception it throws is logged and changes nothing else.
+ * quick. An exception it throws is logged, without its message, and changes nothing else.
+ *
+ * <p>It must not call the executor that is reporting to it, which fails with {@link IllegalStateException}.
  */
 public interface SecretLifecycleListener {
 

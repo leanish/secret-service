@@ -11,13 +11,22 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import java.nio.charset.StandardCharsets;
+import java.security.Key;
+import java.security.Provider;
+import java.security.ProviderException;
+import java.security.Security;
+import java.security.spec.AlgorithmParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import javax.crypto.MacSpi;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +38,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
 import io.github.leanish.secretservice.JwtSecret;
+import io.github.leanish.secretservice.RedactedException;
 import io.github.leanish.secretservice.SecretService;
 import io.github.leanish.secretservice.jwt.HmacJwtGenerator.Options;
 import io.github.leanish.secretservice.testkit.InMemorySecretStore;
@@ -134,6 +144,39 @@ class HmacJwtGeneratorTest {
     }
 
     @Test
+    void hidesWhatACryptographyProviderSaysWhenItFails() {
+        HmacJwtGenerator<Target> generator = new HmacJwtGenerator<>(secrets, PROPERTIES);
+        Provider failing = new FailingProvider();
+        Security.insertProviderAt(failing, 1);
+        try {
+            assertThatIllegalStateException().isThrownBy(() -> generator.generate("web", Target.ORDERS))
+                    .withMessageContaining("orders.jwt")
+                    .havingCause()
+                    .isInstanceOf(RedactedException.class)
+                    .withMessage(ProviderException.class.getName())
+                    .withNoCause();
+        } finally {
+            Security.removeProvider(failing.getName());
+        }
+    }
+
+    @Test
+    void readsNoPropertyWhenOneOfTheTargetsHasNone() {
+        List<String> read = new ArrayList<>();
+        SecretService service = SecretService.builder().propertySource(name -> {
+            read.add(name);
+            return "{\"JWT_SECRET\": \"any\"}";
+        }).build();
+        Map<String, String> properties = new HashMap<>();
+        properties.put("orders", "orders.jwt");
+        properties.put("billing", null);
+
+        assertThatNullPointerException().isThrownBy(() -> new HmacJwtGenerator<>(service, properties));
+
+        assertThat(read).isEmpty();
+    }
+
+    @Test
     void refusesArgumentsItCannotUse() {
         HmacJwtGenerator<Object> generator = new HmacJwtGenerator<>(secrets, Map.of("orders", "orders.jwt"));
 
@@ -176,4 +219,44 @@ class HmacJwtGeneratorTest {
     }
 
     private enum Target { ORDERS, BILLING, SEARCH }
+
+    private static final class FailingProvider extends Provider {
+
+        private static final long serialVersionUID = 1L;
+
+        FailingProvider() {
+            super("Failing", "1", "Fails to sign");
+            put("Mac.HmacSHA512", FailingMac.class.getName());
+        }
+    }
+
+    /** Fails when it signs, as a hardware module without a connection may do. A failure to start would try the JDK's own. */
+    public static final class FailingMac extends MacSpi {
+
+        private String key = "";
+
+        @Override
+        protected int engineGetMacLength() {
+            return 64;
+        }
+
+        @Override
+        protected void engineInit(Key key, AlgorithmParameterSpec parameters) {
+            this.key = new String(key.getEncoded(), StandardCharsets.UTF_8);
+        }
+
+        @Override
+        protected void engineUpdate(byte input) { }
+
+        @Override
+        protected void engineUpdate(byte[] input, int offset, int length) { }
+
+        @Override
+        protected byte[] engineDoFinal() {
+            throw new ProviderException("can't sign with " + key);
+        }
+
+        @Override
+        protected void engineReset() { }
+    }
 }

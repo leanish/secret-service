@@ -7,7 +7,7 @@ package io.github.leanish.secretservice;
 
 /**
  * Stands in for an exception that may quote a secret: only the original's class name, as the message, and its stack trace
- * are kept.
+ * are kept. The stack trace is copied as it is: the one the JVM fills in names only code, but code can set any other.
  */
 public final class RedactedException extends RuntimeException {
 

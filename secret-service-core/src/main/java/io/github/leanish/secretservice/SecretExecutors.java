@@ -13,7 +13,8 @@ public final class SecretExecutors {
     private SecretExecutors() { }
 
     public static <T> SecretExecutor<T> fixed(T value) {
-        return new FixedSecretExecutor<>(Objects.requireNonNull(value, "value"), unchanged -> { });
+        return new FixedSecretExecutor<>(
+                Objects.requireNonNull(value, "value"), unchanged -> { }, new ExecutorLock());
     }
 
     public static SecretExecutor<SimpleSecret> fixedSimple(String value) {

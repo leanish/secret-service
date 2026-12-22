@@ -5,8 +5,8 @@
  */
 package io.github.leanish.secretservice;
 
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -16,7 +16,7 @@ final class SharedCall<V> {
     private final String secretName;
     private final Supplier<V> call;
     private final AtomicBoolean started = new AtomicBoolean();
-    private final CompletableFuture<V> result = new CompletableFuture<>();
+    private final CompletableFuture<Outcome<V>> outcome = new CompletableFuture<>();
 
     SharedCall(String secretName, Supplier<V> call) {
         this.secretName = secretName;
@@ -32,26 +32,35 @@ final class SharedCall<V> {
     }
 
     private V make() {
+        Outcome<V> made = new Outcome<>(Optional.empty(), Optional.empty());
         try {
             V value = call.get();
-            result.complete(value);
+            made = new Outcome<>(Optional.of(value), Optional.empty());
             return value;
         } catch (Exception e) {
-            result.completeExceptionally(e);
+            made = new Outcome<>(Optional.empty(), Optional.of(e));
             throw e;
         } finally {
-            // Only matters after an error, which must not leave the others waiting.
-            result.completeExceptionally(new IllegalStateException());
+            // Also after an error, which must not leave the others waiting.
+            outcome.complete(made);
         }
     }
 
     private V await() {
-        try {
-            return result.join();
-        } catch (CompletionException e) {
-            Throwable failure = e.getCause() == null ? e : e.getCause();
-            throw new SecretStoreException("The last read of the secret failed: " + secretName,
-                    RedactedException.of(failure));
-        }
+        Outcome<V> made = outcome.join();
+        return made.value().orElseThrow(() -> failure(made));
     }
+
+    private SecretStoreException failure(Outcome<V> made) {
+        String message = "The last read of the secret failed: " + secretName;
+        return made.exception()
+                .map(exception -> new SecretStoreException(message, RedactedException.of(exception)))
+                .orElseGet(() -> new SecretStoreException(message));
+    }
+
+    /**
+     * What a call ended with: a value, an exception, or neither after an error. The future never fails itself, because it
+     * would treat some of the exceptions a store may throw as its own.
+     */
+    private record Outcome<V>(Optional<V> value, Optional<Exception> exception) { }
 }

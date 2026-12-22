@@ -19,7 +19,7 @@ final class DefaultSecretService implements SecretService {
 
     private final Function<String, @Nullable String> propertySource;
     private final Optional<ExternalSecrets> externalSecrets;
-    private final LifecycleEvents events;
+    private final SecretLifecycleListener lifecycleListener;
     private final @Nullable Duration refreshInterval;
     private final Clock clock;
     private final ExecutorRegistry registry = new ExecutorRegistry();
@@ -27,12 +27,12 @@ final class DefaultSecretService implements SecretService {
     DefaultSecretService(
             Function<String, @Nullable String> propertySource,
             Optional<ExternalSecrets> externalSecrets,
-            LifecycleEvents events,
+            SecretLifecycleListener lifecycleListener,
             @Nullable Duration refreshInterval,
             Clock clock) {
         this.propertySource = propertySource;
         this.externalSecrets = externalSecrets;
-        this.events = events;
+        this.lifecycleListener = lifecycleListener;
         this.refreshInterval = refreshInterval;
         this.clock = clock;
     }
@@ -72,8 +72,10 @@ final class DefaultSecretService implements SecretService {
 
     private <T> SecretExecutor<T> inline(ExecutorSettings<T> settings, String json) {
         T value = settings.parser().parse(settings.propertyName(), json);
+        ExecutorLock lock = new ExecutorLock();
+        LifecycleEvents events = new LifecycleEvents(lifecycleListener, lock);
         UpdateNotifier<T> notifier = new UpdateNotifier<>(settings.propertyName(), settings.updateListener(), events);
-        return new FixedSecretExecutor<>(value, notifier::notifyOf);
+        return new FixedSecretExecutor<>(value, notifier::notifyOf, lock);
     }
 
     private <T> SecretExecutor<T> external(
@@ -82,13 +84,15 @@ final class DefaultSecretService implements SecretService {
         if (secretName.isEmpty()) {
             throw new IllegalArgumentException("The property's reference has no secret name: " + settings.propertyName());
         }
+        ExecutorLock lock = new ExecutorLock();
+        LifecycleEvents events = new LifecycleEvents(lifecycleListener, lock);
         RefreshTimer timer = new RefreshTimer(settings.refreshInterval(), clock);
         SecretSource<T> source = new SecretSource<>(secretName, external.fetcher(), settings.parser(), timer, events);
         UpdateNotifier<T> notifier = new UpdateNotifier<>(secretName, settings.updateListener(), events);
         Class<? extends Exception> trigger = settings.trigger();
         SecretExecutor<T> executor = trigger == null
-                ? new PlainSecretExecutor<>(source, timer, notifier, events)
-                : new RotationAwareSecretExecutor<>(trigger, source, timer, notifier, events);
+                ? new PlainSecretExecutor<>(source, timer, notifier, events, lock)
+                : new RotationAwareSecretExecutor<>(trigger, source, timer, notifier, events, lock);
         registry.register(secretName, executor);
         return executor;
     }

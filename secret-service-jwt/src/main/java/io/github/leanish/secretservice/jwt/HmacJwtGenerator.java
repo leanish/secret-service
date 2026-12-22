@@ -7,6 +7,7 @@ package io.github.leanish.secretservice.jwt;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.ProviderException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
@@ -57,7 +58,7 @@ public final class HmacJwtGenerator<K> {
     public HmacJwtGenerator(SecretService secretService, Map<K, String> propertyNameByKey, Options options) {
         Objects.requireNonNull(secretService, "secretService");
         this.options = Objects.requireNonNull(options, "options");
-        this.signers = propertyNameByKey.entrySet().stream().collect(Collectors.toUnmodifiableMap(
+        this.signers = Map.copyOf(propertyNameByKey).entrySet().stream().collect(Collectors.toUnmodifiableMap(
                 Entry::getKey, entry -> new Signer(entry.getValue(),
                         secretService.executorBuilderFor(entry.getValue(), JwtSecret.class).build())));
     }
@@ -65,7 +66,8 @@ public final class HmacJwtGenerator<K> {
     /**
      * Signs a new token. Tokens aren't cached.
      *
-     * @throws IllegalArgumentException when no property was given for the key
+     * @throws IllegalArgumentException when no property was given for the key, or the time to live is so long that the
+     *         expiration can't be written
      * @throws IllegalStateException when the target's secret is blank or shorter than the minimum
      */
     public String generate(String subject, K key) {
@@ -107,7 +109,7 @@ public final class HmacJwtGenerator<K> {
             Mac mac = Mac.getInstance(ALGORITHM);
             mac.init(new SecretKeySpec(key, ALGORITHM));
             return mac.doFinal(unsigned.getBytes(StandardCharsets.US_ASCII));
-        } catch (GeneralSecurityException e) {
+        } catch (GeneralSecurityException | ProviderException e) {
             throw new IllegalStateException("Can't sign with the key of: " + propertyName, RedactedException.of(e));
         }
     }

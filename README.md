@@ -7,6 +7,8 @@ rotated in an external store such as AWS Secrets Manager.
   it doesn't change.
 - The working version stays in memory. When the remote side rejects it, the action can run once more with another version.
 - Values are parsed into types whose `toString` shows nothing, and the library's own exceptions and events never carry them.
+  What others make isn't covered: your action's and the store's exceptions reach the caller as they are, also as
+  suppressed ones, and your own secret types decide what they print.
 
 It only reads secrets. Creating and rotating them is up to the store, and what the action does with the value is up to the
 caller: the library can't stop an action from copying it.
@@ -27,9 +29,10 @@ They need Java 21. Nothing is released yet.
 Create one service per application:
 
 ```java
+AwsSecretsManagerStore store = AwsSecretsManagerStore.create();    // close it when the application stops
 SecretService secrets = SecretService.builder()
-        .propertySource(name -> config.get(name))          // returns null when there is no such property
-        .store(AwsSecretsManagerStore.create())            // close it when the application stops
+        .propertySource(name -> config.get(name))                  // returns null when there is no such property
+        .store(store)
         .externalReferencePrefix("aws-secret:")
         .build();
 ```
@@ -56,9 +59,9 @@ Don't build an executor per request, and don't keep the value outside the action
 | `RawSecret` | anything, not parsed |
 | your own class | an object Jackson can bind, with snake_case names |
 
-A payload has to be one JSON object without repeated keys, and the built-in types' values have to be strings. The map has
-all the keys, and the other types ignore those they don't know. A payload that doesn't fit fails with `InvalidSecretFormatException`: at `build()` for an inline value, on first
-use for a stored one.
+Except for `RawSecret`, a payload has to be one JSON object without repeated keys, and the built-in types' values have to
+be strings. The map has all the keys, and the other types ignore those they don't know. A payload that doesn't fit fails
+with `InvalidSecretFormatException`: at `build()` for an inline value, on first use for a stored one.
 
 ### Recovering from a rotation
 
@@ -96,11 +99,13 @@ An executor without `withAutoUpdateOn` keeps its version until it is refreshed:
 - `refreshInterval` on the service, or `withRefreshInterval` on one executor, refreshes on the first run after that time.
   It is off by default, and there is no background thread.
 
-  If the store fails then, an executor without `withAutoUpdateOn` carries on with the version it has. One with it has
-  already dropped its version, so its runs fail until the store answers.
+  If the store fails then, an executor without `withAutoUpdateOn` carries on with the version it has and tries again after
+  another interval. One with it has already dropped its version, so its runs fail until the store answers. Each of them
+  asks again, so that it recovers at once.
 
-Runs that read the same version of a secret at the same time share one store call. `minRefetchInterval` also reuses an answer, even a
-failure, for a while after it; it is zero by default.
+Within a service, reads of the same secret and stage (current or previous) at the same time share one store call.
+`minRefetchInterval` also reuses an answer, even a failure, for a while after it, which limits the calls during an outage.
+It is zero by default.
 
 ### Listeners
 
@@ -115,7 +120,8 @@ failure, for a while after it; it is zero by default.
   ```
 
 An exception from either never reaches the code that runs the action. An update listener's goes to
-`onUpdateListenerFailure`, without its message, and a lifecycle listener's is logged.
+`onUpdateListenerFailure` and a lifecycle listener's is logged, both without the message. Neither listener can use the
+executor that is calling it.
 
 ### Tokens for other services
 

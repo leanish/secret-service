@@ -17,15 +17,20 @@ final class PlainSecretExecutor<T> implements SecretExecutor<T> {
     private final RefreshTimer timer;
     private final UpdateNotifier<T> notifier;
     private final LifecycleEvents events;
-    private final ExecutorLock lock = new ExecutorLock();
+    private final ExecutorLock lock;
     private volatile Optional<SecretVersion<T>> working = Optional.empty();
 
     PlainSecretExecutor(
-            SecretSource<T> source, RefreshTimer timer, UpdateNotifier<T> notifier, LifecycleEvents events) {
+            SecretSource<T> source,
+            RefreshTimer timer,
+            UpdateNotifier<T> notifier,
+            LifecycleEvents events,
+            ExecutorLock lock) {
         this.source = source;
         this.timer = timer;
         this.notifier = notifier;
         this.events = events;
+        this.lock = lock;
     }
 
     @Override

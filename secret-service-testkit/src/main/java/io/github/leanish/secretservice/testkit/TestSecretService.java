@@ -22,7 +22,8 @@ import io.github.leanish.secretservice.SecretUpdateListener;
 /**
  * A {@link SecretService} over values a test provides, without a store or JSON. Its executors never change their value,
  * so {@link SecretExecutorBuilder#withAutoUpdateOn} and refreshing have no effect. An update listener is told the value
- * once, on the first run or {@code updateLatest()}; unlike in the real service, an exception it throws reaches the test.
+ * once, on the first run or {@code updateLatest()}, and can't use the executor that is calling it. Unlike in the real
+ * service, an exception it throws reaches the test.
  */
 public final class TestSecretService implements SecretService {
 
@@ -44,17 +45,27 @@ public final class TestSecretService implements SecretService {
         return new TestSecretService(propertyName -> Optional.ofNullable(values.get(propertyName)));
     }
 
-    /** {@inheritDoc} Building the executor fails when the property's value isn't a map. */
+    /** {@inheritDoc} Building the executor fails when the property's value isn't a map of strings. */
     @Override
-    @SuppressWarnings("unchecked") // the test says what its map holds
     public SecretExecutorBuilder<Map<String, String>> executorBuilderFor(String propertyName) {
-        return new Builder<>(propertyName, (Class<Map<String, String>>) (Class<?>) Map.class, secret -> { });
+        return new Builder<>(propertyName, new SecretType<>("map of strings", TestSecretService::stringMap), secret -> { });
     }
 
     /** {@inheritDoc} Building the executor fails when the property's value isn't of this type. */
     @Override
     public <T> SecretExecutorBuilder<T> executorBuilderFor(String propertyName, Class<T> secretType) {
-        return new Builder<>(propertyName, Objects.requireNonNull(secretType, "secretType"), secret -> { });
+        Objects.requireNonNull(secretType, "secretType");
+        return new Builder<>(propertyName, new SecretType<>(secretType.getName(),
+                value -> Optional.of(value).filter(secretType::isInstance).map(secretType::cast)), secret -> { });
+    }
+
+    @SuppressWarnings("unchecked") // every key and value is checked
+    private static Optional<Map<String, String>> stringMap(Object value) {
+        return value instanceof Map<?, ?> map
+                && map.entrySet().stream()
+                        .allMatch(entry -> entry.getKey() instanceof String && entry.getValue() instanceof String)
+                ? Optional.of((Map<String, String>) map)
+                : Optional.empty();
     }
 
     /** Does nothing: no executor here reads from a store. */
@@ -64,13 +75,16 @@ public final class TestSecretService implements SecretService {
         return 0;
     }
 
+    /** What a value has to be, and the value as that type if it is. */
+    private record SecretType<T>(String description, Function<Object, Optional<T>> cast) { }
+
     private final class Builder<T> implements SecretExecutorBuilder<T> {
 
         private final String propertyName;
-        private final Class<T> secretType;
+        private final SecretType<T> secretType;
         private final SecretUpdateListener<? super T> updateListener;
 
-        Builder(String propertyName, Class<T> secretType, SecretUpdateListener<? super T> updateListener) {
+        Builder(String propertyName, SecretType<T> secretType, SecretUpdateListener<? super T> updateListener) {
             this.propertyName = Objects.requireNonNull(propertyName, "propertyName");
             this.secretType = secretType;
             this.updateListener = updateListener;
@@ -99,11 +113,10 @@ public final class TestSecretService implements SecretService {
         public SecretExecutor<T> build() {
             Object value = values.apply(propertyName).orElseThrow(
                     () -> new IllegalStateException("The property has no value: " + propertyName));
-            if (!secretType.isInstance(value)) {
-                throw new IllegalArgumentException("The property's value isn't a " + secretType.getName() + " but a "
-                        + value.getClass().getName() + ": " + propertyName);
-            }
-            return new Executor<>(secretType.cast(value), updateListener);
+            T secret = secretType.cast().apply(value).orElseThrow(() -> new IllegalArgumentException(
+                    "The property's value isn't a " + secretType.description() + " but a " + value.getClass().getName()
+                            + ": " + propertyName));
+            return new Executor<>(secret, updateListener);
         }
     }
 
@@ -112,6 +125,7 @@ public final class TestSecretService implements SecretService {
         private final T value;
         private final SecretUpdateListener<? super T> updateListener;
         private boolean notified;
+        private boolean notifying;
 
         Executor(T value, SecretUpdateListener<? super T> updateListener) {
             this.value = value;
@@ -127,9 +141,17 @@ public final class TestSecretService implements SecretService {
 
         @Override
         public synchronized void updateLatest() {
+            if (notifying) {
+                throw new IllegalStateException("A listener can't use the executor that is calling it");
+            }
             if (!notified) {
                 notified = true;
-                updateListener.onUpdate(value);
+                notifying = true;
+                try {
+                    updateListener.onUpdate(value);
+                } finally {
+                    notifying = false;
+                }
             }
         }
     }

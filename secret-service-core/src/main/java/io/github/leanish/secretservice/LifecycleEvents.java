@@ -8,15 +8,17 @@ package io.github.leanish.secretservice;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 
-/** Reports to the service's lifecycle listener, whose exceptions are logged and go no further. */
+/** Reports what one executor does to the service's lifecycle listener, whose exceptions are logged and go no further. */
 final class LifecycleEvents {
 
     private static final Logger LOGGER = System.getLogger(SecretLifecycleListener.class.getName());
 
     private final SecretLifecycleListener listener;
+    private final ExecutorLock lock;
 
-    LifecycleEvents(SecretLifecycleListener listener) {
+    LifecycleEvents(SecretLifecycleListener listener, ExecutorLock lock) {
         this.listener = listener;
+        this.lock = lock;
     }
 
     void latestRetrieved(String secretName) {
@@ -51,11 +53,20 @@ final class LifecycleEvents {
         report(() -> listener.onTimedRefreshFailure(secretName, RedactedException.of(failure)));
     }
 
-    private static void report(Runnable event) {
+    private void report(Runnable event) {
         try {
-            event.run();
+            lock.reporting(event);
         } catch (Exception e) {
-            LOGGER.log(Level.WARNING, "The secret lifecycle listener failed", e);
+            warn(RedactedException.of(e));
+        }
+    }
+
+    /** The listener got no secret, but its exception may come from code that has one. */
+    private static void warn(RedactedException failure) {
+        try {
+            LOGGER.log(Level.WARNING, "The secret lifecycle listener failed", failure);
+        } catch (Exception e) {
+            // A logging backend that fails must not affect the executor either, and there is nobody left to tell.
         }
     }
 }

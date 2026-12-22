@@ -11,12 +11,13 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
 
 /**
- * Reads secrets from the store for every executor of a service. Fetches of the same version at the same time share one
- * store call, and so do later ones within the minimum refetch interval after it.
+ * Reads secrets from the store for every executor of a service. Fetches of the same secret and stage at the same time
+ * share one store call, and so do later ones within the minimum refetch interval after it.
  */
 final class StoreFetcher {
 
@@ -24,6 +25,7 @@ final class StoreFetcher {
     private final Duration minRefetchInterval;
     private final Clock clock;
     private final ConcurrentMap<Key, Fetch> fetches = new ConcurrentHashMap<>();
+    private final AtomicLong started = new AtomicLong();
 
     StoreFetcher(SecretStore store, Duration minRefetchInterval, Clock clock) {
         this.store = store;
@@ -38,14 +40,19 @@ final class StoreFetcher {
 
     enum Stage { CURRENT, PREVIOUS }
 
-    /** What the store said and when it finished saying it. */
-    record Answer(Optional<StoredSecret> secret, Instant fetchedAt) { }
+    /**
+     * What the store said and when it finished saying it.
+     *
+     * @param order grows with each store call for one secret and stage, which the time doesn't when the clock goes back
+     */
+    record Answer(Optional<StoredSecret> secret, Instant fetchedAt, long order) { }
 
     private record Key(String secretName, Stage stage) { }
 
     private final class Fetch {
 
         private final Key key;
+        private final long order = started.incrementAndGet();
         private final SharedCall<Answer> answer;
         private volatile @Nullable Instant finishedAt;
 
@@ -62,23 +69,26 @@ final class StoreFetcher {
 
         private Answer callStore() {
             Optional<StoredSecret> secret;
+            Instant finished;
             try {
                 secret = switch (key.stage()) {
                     case CURRENT -> store.getCurrent(key.secretName());
                     case PREVIOUS -> store.getPrevious(key.secretName());
                 };
             } finally {
-                finish();
+                finished = finish();
             }
-            return new Answer(secret, clock.instant());
+            return new Answer(secret, finished, order);
         }
 
-        private void finish() {
+        private Instant finish() {
+            Instant now = clock.instant();
             if (minRefetchInterval.isZero()) {
                 // Nothing may reuse the answer, whatever the clock does next, nor keep its payload in memory.
                 fetches.remove(key, this);
             }
-            finishedAt = clock.instant();
+            finishedAt = now;
+            return now;
         }
     }
 }

@@ -68,6 +68,9 @@ public final class SecretServiceBuilder {
     /**
      * How long the store's last answer for a secret, also a failure or an absence, is reused instead of calling the
      * store again. Zero by default: only fetches that happen at the same time share an answer.
+     *
+     * <p>With an interval, the last answer of each secret stays in memory until the secret is read again, even if that is
+     * much later. Give it less than the refresh interval: a refresh that gets the same answer again is due again at once.
      */
     public SecretServiceBuilder minRefetchInterval(Duration interval) {
         this.minRefetchInterval = Objects.requireNonNull(interval, "interval");
@@ -104,8 +107,7 @@ public final class SecretServiceBuilder {
         if (minRefetchInterval.isNegative()) {
             throw new IllegalArgumentException("The minimum refetch interval is negative: " + minRefetchInterval);
         }
-        return new DefaultSecretService(
-                propertySource, externalSecrets(), new LifecycleEvents(lifecycleListener), refreshInterval, clock);
+        return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener, refreshInterval, clock);
     }
 
     private Optional<ExternalSecrets> externalSecrets() {

@@ -7,12 +7,16 @@ package io.github.leanish.secretservice;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,6 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.leanish.secretservice.StoreFetcher.Answer;
 import io.github.leanish.secretservice.StoreFetcher.Stage;
@@ -95,6 +101,29 @@ class StoreFetcherTest {
         assertThat(fetcher.fetch("a", Stage.PREVIOUS).secret()).isEmpty();
     }
 
+    /** A future treats these two as its own when it fails with them. */
+    @ParameterizedTest
+    @ValueSource(classes = {CancellationException.class, CompletionException.class, IllegalStateException.class})
+    void givesTheOthersNewExceptionsWhateverTheStoreThrows(Class<? extends RuntimeException> type) throws Exception {
+        RuntimeException original = Map.<Class<?>, RuntimeException>of(
+                CancellationException.class, new CancellationException("s3cr3t"),
+                CompletionException.class, new CompletionException("s3cr3t", new IllegalArgumentException("s3cr3t")),
+                IllegalStateException.class, new IllegalStateException("s3cr3t")).get(type);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> {
+            throw original;
+        }), Duration.ZERO, clock);
+
+        List<Throwable> failures = new ArrayList<>();
+        for (Future<Answer> fetch : fetchTogether(fetcher)) {
+            failures.add(catchThrowable(fetch::get).getCause());
+        }
+
+        assertThat(failures.getFirst()).isSameAs(original);
+        assertThat(failures.subList(1, failures.size())).doesNotHaveDuplicates().allSatisfy(failure -> assertThat(failure)
+                .isInstanceOf(SecretStoreException.class)
+                .cause().isInstanceOf(RedactedException.class).hasMessage(type.getName()).hasNoCause());
+    }
+
     @Test
     void releasesTheOthersWhenTheStoreEndsInAnError() throws Exception {
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
@@ -104,7 +133,7 @@ class StoreFetcherTest {
 
         assertThatThrownBy(fetches.getFirst()::get).hasCauseInstanceOf(StackOverflowError.class);
         for (Future<Answer> fetch : fetches.subList(1, fetches.size())) {
-            assertThatThrownBy(fetch::get).hasCauseInstanceOf(SecretStoreException.class);
+            assertThatThrownBy(fetch::get).cause().isInstanceOf(SecretStoreException.class).hasNoCause();
         }
         assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
         assertThat(calls).hasValue(2);

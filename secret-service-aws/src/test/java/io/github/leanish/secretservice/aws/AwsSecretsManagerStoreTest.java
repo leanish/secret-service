@@ -95,12 +95,14 @@ class AwsSecretsManagerStoreTest {
     }
 
     @Test
-    void closesOnlyAClientItMade() {
+    void closesOnlyAClientItMadeAndOnlyOnce() {
         FakeClient callers = new FakeClient(() -> response("{}"));
         FakeClient own = new FakeClient(() -> response("{}"));
+        AwsSecretsManagerStore store = new AwsSecretsManagerStore(own, true);
 
         new AwsSecretsManagerStore(callers).close();
-        new AwsSecretsManagerStore(own, true).close();
+        store.close();
+        store.close();
 
         assertThat(callers.closed).isZero();
         assertThat(own.closed).isEqualTo(1);

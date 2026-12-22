@@ -15,7 +15,8 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Threads run actions freely. What orders their effects is the state: each run remembers the state object it started
  * from, and may change the executor only while that object, or the empty one its own recovery left, is still current.
- * Every change makes a new object, so holding a version again is another state.
+ * Every change makes a new object, so holding a version again is another state. So does starting a recovery with nothing
+ * held: an older one that left the executor so can't adopt any more.
  */
 final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
@@ -24,7 +25,7 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     private final RefreshTimer timer;
     private final UpdateNotifier<T> notifier;
     private final LifecycleEvents events;
-    private final ExecutorLock lock = new ExecutorLock();
+    private final ExecutorLock lock;
     private volatile State<T> state = new Empty<>();
     /** What runs rejected in the current state join. Only used under the lock. */
     private Optional<Recovery> ongoingRecovery = Optional.empty();
@@ -34,12 +35,14 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
             SecretSource<T> source,
             RefreshTimer timer,
             UpdateNotifier<T> notifier,
-            LifecycleEvents events) {
+            LifecycleEvents events,
+            ExecutorLock lock) {
         this.trigger = trigger;
         this.source = source;
         this.timer = timer;
         this.notifier = notifier;
         this.events = events;
+        this.lock = lock;
     }
 
     @Override
@@ -137,10 +140,17 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     /** The recovery from the current state: the ongoing one, or a new one that others can join. */
     private Recovery recoverFromHere() {
         return lock.locked(() -> {
-            Recovery recovery = ongoingRecovery.orElseGet(() -> new Recovery(state));
+            Recovery recovery = ongoingRecovery.orElseGet(this::startRecovery);
             ongoingRecovery = Optional.of(recovery);
             return recovery;
         });
+    }
+
+    private Recovery startRecovery() {
+        if (state instanceof Empty) {
+            become(new Empty<>());
+        }
+        return new Recovery(state);
     }
 
     private sealed interface State<T> { }

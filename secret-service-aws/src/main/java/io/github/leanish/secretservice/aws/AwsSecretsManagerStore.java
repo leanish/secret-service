@@ -8,6 +8,7 @@ package io.github.leanish.secretservice.aws;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.leanish.secretservice.InvalidSecretFormatException;
 import io.github.leanish.secretservice.SecretStore;
@@ -26,7 +27,8 @@ public final class AwsSecretsManagerStore implements SecretStore, AutoCloseable 
     public static final Duration DEFAULT_CALL_TIMEOUT = Duration.ofSeconds(10);
 
     private final SecretsManagerClient client;
-    private final boolean closesClient;
+    /** Whether closing this store still has to close the client. */
+    private final AtomicBoolean closesClient;
 
     /** Reads with the caller's client, which the caller closes. Give it a finite call timeout. */
     public AwsSecretsManagerStore(SecretsManagerClient client) {
@@ -35,7 +37,7 @@ public final class AwsSecretsManagerStore implements SecretStore, AutoCloseable 
 
     AwsSecretsManagerStore(SecretsManagerClient client, boolean closesClient) {
         this.client = client;
-        this.closesClient = closesClient;
+        this.closesClient = new AtomicBoolean(closesClient);
     }
 
     /**
@@ -65,7 +67,7 @@ public final class AwsSecretsManagerStore implements SecretStore, AutoCloseable 
     /** Closes the client if this store made it. Closing twice does nothing more. */
     @Override
     public void close() {
-        if (closesClient) {
+        if (closesClient.getAndSet(false)) {
             client.close();
         }
     }

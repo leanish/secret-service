@@ -10,7 +10,7 @@ package io.github.leanish.secretservice;
  *
  * <p>The value is the one that works now, which after a fallback is the previous version, not the newest. The executor
  * calls it synchronously, one change at a time, on the thread that caused the change, and not again for the same content.
- * An exception it throws changes nothing for that thread: it goes to
+ * Other threads may already run actions with the value during the call. An exception it throws changes nothing: it goes to
  * {@link SecretLifecycleListener#onUpdateListenerFailure}, and the listener isn't called again for that value.
  *
  * <p>It must not call the executor that is notifying it, which fails with {@link IllegalStateException}, nor use another

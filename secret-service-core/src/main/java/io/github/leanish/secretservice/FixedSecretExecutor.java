@@ -15,12 +15,13 @@ final class FixedSecretExecutor<T> implements SecretExecutor<T> {
 
     private final T value;
     private final Consumer<T> onFirstUse;
-    private final ExecutorLock lock = new ExecutorLock();
+    private final ExecutorLock lock;
     private volatile boolean used;
 
-    FixedSecretExecutor(T value, Consumer<T> onFirstUse) {
+    FixedSecretExecutor(T value, Consumer<T> onFirstUse, ExecutorLock lock) {
         this.value = value;
         this.onFirstUse = onFirstUse;
+        this.lock = lock;
     }
 
     @Override
