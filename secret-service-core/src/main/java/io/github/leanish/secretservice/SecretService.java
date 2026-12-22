@@ -12,8 +12,8 @@ import java.util.Map;
  *
  * <p>A property holds either the secret itself (an <em>inline</em> value, JSON except for {@link RawSecret}) or a
  * configured prefix followed by the secret's name in a {@link SecretStore} (an <em>external reference</em>). Build an
- * executor once, in the constructor of the component that needs the secret, and keep it: each one starts empty and is
- * registered for refresh by name.
+ * executor once, in the constructor of the component that needs the secret, and keep it: each one of a stored secret
+ * starts empty and is registered for refresh by name.
  *
  * <p>Implementations are safe for concurrent use.
  */

@@ -5,9 +5,9 @@ rotated in a store such as AWS Secrets Manager.
 
 - A configuration property holds the secret itself (local development) or a reference to a stored one. The code that
   uses it doesn't change.
-- The working version stays in memory. It can be refreshed by hand, by name or after some time.
-- During a rotation, the store and the service that accepts the secret don't change at the same instant. When a version
-  is rejected, the action can run once more with another one.
+- The working version stays in memory. It is refreshed when you ask for it or, if you want, after some time.
+- During a rotation, the store and the service that accepts the secret may not change at the same instant. If you ask
+  for it, an action whose secret was rejected runs once more with another version.
 
 It only reads secrets. Creating and rotating them is up to the store.
 
@@ -60,7 +60,8 @@ Connection connection = new Database(secrets).connect(url);
 
 Create one service per application, and build each executor once, where the secret is needed. `run` calls the action on
 the same thread, returns what it returns and throws what it throws. Don't keep the value outside the action: a copy
-isn't refreshed. Services and executors are safe to share between threads.
+isn't refreshed, and the library can't stop an action from making one. Services and executors are safe to share between
+threads.
 
 ## Reading from a store
 
@@ -75,14 +76,16 @@ SecretService secrets = SecretService.builder()
 ```
 
 A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set to `aws-secret:prod/database`, the same
-`Database` uses the stored secret `prod/database`. Any other value is still the secret itself.
+`Database` uses the stored secret `prod/database`, whose value has the same format. Any other value is the secret
+itself. So with a mistake in the prefix `build()` fails, because the property isn't JSON, except for a `RawSecret`,
+which takes it as it is.
 
 The property is read when the executor is built, and the store on the first run. So building never fails because of the
 store, and pointing the property to another secret needs a new executor.
 
-`AwsSecretsManagerStore` takes a name or a full ARN. `create()` uses the SDK's default region and credentials, and a
-call takes 10 seconds at most, retries included. To configure that, pass your own client, with a finite timeout, and
-close it yourself.
+`AwsSecretsManagerStore` takes a name or a full ARN, and reads the versions `AWSCURRENT` and `AWSPREVIOUS`. `create()`
+uses the SDK's default region and credentials, and a call takes 10 seconds at most, retries included. To configure that,
+pass your own client, with a finite timeout, and close it yourself.
 
 For another backend, implement `SecretStore`: the current and the previous version of a secret, empty when there is
 none, and an unchecked exception, without the payload, for anything else.
@@ -95,14 +98,14 @@ none, and an unchecked exception, without the payload, for anything else.
 | `CredentialsSecret` | `{"username": "…", "password": "…"}` |
 | `JwtSecret` | `{"JWT_SECRET": "…"}` |
 | `Map<String, String>` | any object of strings; `executorBuilderFor(property)` without a type |
-| `RawSecret` | anything, not parsed |
+| `RawSecret` | anything, not parsed, such as a key stored as plain text |
 | your own class | an object Jackson can bind, with snake_case names |
 
 Except for `RawSecret`, a payload has to be one JSON object without repeated keys, and the built-in types' values have
 to be strings. The map has all the keys, and the other types ignore those they don't know.
 
-Concurrent actions share one instance of your own class, so make it immutable. Check in it the fields it needs, and mask
-its `toString` with `SecretMask`.
+Concurrent actions share one instance of your own class, so make it immutable. Check its fields in its constructor,
+because a missing one may arrive as null, and mask its `toString` with `SecretMask`.
 
 ## Recovering from a rotation
 
@@ -128,12 +131,12 @@ refreshed.
 
 - **The whole action has to be safe to run twice.**
 - **Throw that exception only when the secret was rejected.** A timeout or a missing permission says nothing about it.
-  Only what the action throws counts, subclasses included, not its cause.
+  Only what the action throws counts, subclasses included, not its cause. Other exceptions are never retried.
 - **Don't use this for decryption.** Failing to decrypt says nothing about a rotation, and the previous version could
   bring back a key that was removed on purpose.
 
-If there is no other version, `run` throws the rejection. If reading one failed, the rejection has that failure as a
-suppressed exception. If the second attempt fails, `run` throws its exception, with the first one suppressed. In all of
+If there is no other version, `run` throws the action's exception. If reading one failed, that exception has the failure
+as a suppressed one. If the second attempt fails, `run` throws its exception, with the first one suppressed. In all of
 these the rejected version is forgotten, and the next run asks the store again, unless another run has found one that
 works.
 
@@ -143,8 +146,8 @@ works.
 It is off by default, and there is no background thread. Two calls do it by hand:
 
 - `executor.updateLatest()`, for one executor.
-- `secrets.updateLatest("prod/database")`, for every executor of a secret, by its name in the store. Put it behind an
-  authenticated operations endpoint.
+- `secrets.updateLatest("prod/database")`, for every executor of a secret, by its name in the store. An operations
+  endpoint that calls it has to be authenticated.
 
 What a refresh does depends on whether the executor recovers from rotations:
 
@@ -166,7 +169,8 @@ default.
 | Exception | What happened |
 | --- | --- |
 | `IllegalStateException` | The service isn't configured right, the property has no value (at `build()`), or a listener used the executor that was calling it |
-| `InvalidSecretFormatException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
+| `IllegalArgumentException` | An interval isn't valid, or a reference has no name after the prefix |
+| `InvalidSecretFormatException`, a `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
 | `UnknownSecretException` | The store has no such secret |
 | The store's own | The read this run made failed |
 | `SecretStoreException` | The read failed, and this run shared or reused it |
@@ -178,10 +182,11 @@ The built-in types' `toString` shows no value, and the library's own exceptions 
 make isn't covered:
 
 - your action's exceptions, and the store's for the run that calls it, reach the caller as they are, also as suppressed
-  ones. `SecretStoreException` has only the class name of the store's and, when it can be copied, its stack trace, which
-  names only code unless it was set by hand;
+  ones, so check that they don't quote the secret, as an HTTP client's can do with a URL. `SecretStoreException` has
+  only the class name of the store's and, when it can be copied, its stack trace, which names only code unless it was
+  set by hand;
 - your own secret types decide what they print;
-- the map masks its values, but its entries and what you take out of it don't.
+- the map's `toString` masks the values, but `get`, `values` and `entrySet` give them as they are.
 
 ## Listeners
 
@@ -209,8 +214,8 @@ String token = tokens.generate("web", Target.ORDERS);
 
 Each call signs a new token, with the subject it is given, that lasts 5 minutes. `HmacJwtGenerator.Options` changes that
 and adds an issuer or an audience. Keys shorter than 64 bytes are refused, as
-[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518#section-3.2) requires for HS512; `Options.withMinKeyBytes` lowers that
-for keys already in use.
+[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518#section-3.2) requires for HS512. `Options.withMinKeyBytes` lowers
+that: use it only for keys already in use.
 
 The generator can't know that a service rejected a token, so refresh its keys by time or by name when they rotate.
 
@@ -237,7 +242,7 @@ SecretService secrets = SecretService.builder()
 SecretExecutor<SimpleSecret> key = secrets.executorBuilderFor("API_KEY", SimpleSecret.class)
         .withAutoUpdateOn(IllegalSecretException.class)
         .build();
-key.run(secret -> null);                         // holds "old"
+key.run(secret -> null);                         // reads "old" and keeps it
 
 store.rotate("api", "{\"secret\": \"new\"}");
 String accepted = key.run(secret -> {
@@ -250,11 +255,11 @@ String accepted = key.run(secret -> {
 assertThat(accepted).isEqualTo("new");
 ```
 
-`remove` and `failNext` make the store fail, and `RecordingLifecycleListener` keeps the events.
+`remove` deletes a secret, `failNext` makes its next read fail, and `RecordingLifecycleListener` keeps the events.
 
 ## Development
 
-With JDK 25, `./gradlew check` runs the tests, Checkstyle, Spotless and the coverage check. The integration tests of
+`./gradlew check`, with JDK 25, runs the tests, Checkstyle, Spotless and the coverage check. The integration tests of
 `secret-service-aws` start LocalStack, so they need Docker. `./gradlew pitest` runs mutation testing, which CI requires.
 
 ## License
