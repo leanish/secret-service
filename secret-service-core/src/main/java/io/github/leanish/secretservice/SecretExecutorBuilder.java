@@ -41,7 +41,7 @@ public interface SecretExecutorBuilder<T> {
 
     /**
      * Reads the property and builds the executor. It never calls the store: a stored secret that is missing or malformed
-     * shows on the first run or {@link SecretExecutor#updateLatest()}.
+     * shows on the first run or, without {@link #withAutoUpdateOn}, on {@link SecretExecutor#updateLatest()}.
      *
      * @throws IllegalStateException when the property has no value
      * @throws IllegalArgumentException when the property holds the reference prefix without a name
