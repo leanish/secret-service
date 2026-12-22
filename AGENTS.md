@@ -1,0 +1,26 @@
+# AGENTS
+
+A Java library that runs code with a secret and keeps it working while the secret rotates. The README describes the
+modules and their behavior.
+
+## Commands
+- `./gradlew check`: tests, Checkstyle, Spotless and coverage, on JDK 25. Run it after each change.
+- `./gradlew test -PsecretService.testRuntimeJdkVersion=21`: the tests on the oldest supported Java.
+- `./gradlew pitest`: mutation testing, with a 95 % threshold. Required in CI.
+
+The integration tests (tag `integration`, in `secret-service-aws`) need Docker.
+
+## Conventions
+- The library targets Java 21. Build conventions come from `io.github.leanish.java-conventions`.
+- `secret-service-core` depends on Jackson and nothing else. Each integration has its own module.
+- Never put a secret or a payload in an exception, a log, an event or a `toString`. Wrap exceptions that may quote one in
+  `RedactedException`.
+- In `RotationAwareSecretExecutor` and `PlainSecretExecutor`, change the state only under the executor's lock, and never run
+  an action while holding it. `RotationAwareSecretExecutor` also never reads the store under it.
+- Tests use AssertJ, invented values, and the test kit instead of mocks. Concurrency tests order threads with latches, not
+  with sleeps.
+- JSpecify and NullAway handle nullability; check nulls only where callers pass them in.
+
+## Versions and releases
+- Between releases `main` carries the next version with `-SNAPSHOT`, in the root `build.gradle.kts`. Only release and
+  version-only PRs change it.

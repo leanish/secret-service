@@ -1,0 +1,50 @@
+name: Dependency graph
+
+# Publish the resolved Gradle graph for repository advisories and dependency alerts.
+# The build has a read-only token; a separate job submits the graph without running build code.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-graph:
+    name: Dependency graph
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Generate the resolved dependency graph
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          dependency-graph: generate-and-upload
+
+  submit:
+    name: Submit dependency graph
+    needs: dependency-graph
+    # A fork PR's token is read-only, so submitting would fail there.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    permissions:
+      # The dependency submission API needs write access; this job runs no build code.
+      contents: write
+
+    steps:
+      - name: Submit the dependency graph
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          dependency-graph: download-and-submit
