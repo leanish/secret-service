@@ -7,7 +7,7 @@ rotated in a store such as AWS Secrets Manager.
   uses it doesn't change.
 - The working version stays in memory. It is refreshed when you ask for it or, if you want, after some time.
 - During a rotation, the store and the service that accepts the secret may not change at the same instant. If you ask
-  for it, an action whose secret was rejected runs once more with another version.
+  for it, an action whose secret was rejected runs once more with another version, if there is one.
 
 It only reads secrets. Creating and rotating them is up to the store.
 
@@ -27,13 +27,14 @@ to compile, with this in `settings.gradle.kts`:
 includeBuild("../secret-service")
 ```
 
-and the dependency in `build.gradle.kts`:
+and, with `mavenCentral()` among the repositories, the dependency in `build.gradle.kts`:
 
 ```kotlin
 implementation("io.github.leanish:secret-service-core:0.1.0-SNAPSHOT")
 ```
 
-With `{"username": "app", "password": "example"}` in the environment variable `DB_CREDENTIALS`:
+The examples below also need the artifact they use from the table, and whatever else they show, such as a JDBC driver or
+Micrometer. With `{"username": "app", "password": "example"}` in the environment variable `DB_CREDENTIALS`:
 
 ```java
 final class Database {
@@ -77,18 +78,23 @@ SecretService secrets = SecretService.builder()
 
 A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set to `aws-secret:prod/database`, the same
 `Database` uses the stored secret `prod/database`, whose value has the same format. Any other value is the secret
-itself. So with a mistake in the prefix `build()` fails, because the property isn't JSON, except for a `RawSecret`,
-which takes it as it is.
+itself.
 
-The property is read when the executor is built, and the store on the first run. So building never fails because of the
-store, and pointing the property to another secret needs a new executor.
+Whatever starts with the prefix is sent to the store as a name, so choose one that no secret in a property can start
+with; only a `RawSecret` could. The other way round, a reference with a mistake in its prefix makes `build()` fail,
+because it isn't JSON, but a `RawSecret` takes it as the secret.
+
+The property is read when the executor is built. A secret in the property itself is parsed then, and never changes for
+that executor. A stored one is read on the first run, or before it by a refresh by hand, so building never fails because
+of the store. A change to the property needs a new executor.
 
 `AwsSecretsManagerStore` takes a name or a full ARN, and reads the versions `AWSCURRENT` and `AWSPREVIOUS`. `create()`
-uses the SDK's default region and credentials, and a call takes 10 seconds at most, retries included. To configure that,
-pass your own client, with a finite timeout, and close it yourself.
+uses the SDK's default region and credentials, and gives each
+call 10 seconds, retries included. The secret has to be text (`SecretString`). To configure the client, pass your own,
+with a finite timeout, and close it yourself.
 
 For another backend, implement `SecretStore`: the current and the previous version of a secret, empty when there is
-none, and an unchecked exception, without the payload, for anything else.
+none, and an unchecked exception, without the payload, for anything else. It has to be safe for concurrent use.
 
 ### Secret types
 
@@ -125,9 +131,9 @@ login.run(credentials -> {
 });
 ```
 
-After such a failure the action runs once more, with the store's current version or, if that is the one that failed,
-with the previous one. Whatever succeeds is used from then on, the previous version included, until it is rejected or
-refreshed.
+After such a failure of a stored secret the action runs once more: with the version another run has found meanwhile, if
+there is one, or else with the store's current version or, only if that is the one that failed, with the previous one.
+Whatever succeeds is used from then on, the previous version included, until it is rejected or refreshed.
 
 - **The whole action has to be safe to run twice.**
 - **Throw that exception only when the secret was rejected.** A timeout or a missing permission says nothing about it.
@@ -135,34 +141,35 @@ refreshed.
 - **Don't use this for decryption.** Failing to decrypt says nothing about a rotation, and the previous version could
   bring back a key that was removed on purpose.
 
-If there is no other version, `run` throws the action's exception. If reading one failed, that exception has the failure
-as a suppressed one. If the second attempt fails, `run` throws its exception, with the first one suppressed. In all of
-these the rejected version is forgotten, and the next run asks the store again, unless another run has found one that
-works.
+If there is no other version, or the secret is in the property itself, `run` throws the action's exception. If reading
+one failed, that exception has the failure as a suppressed one. If the second attempt fails, `run` throws its exception,
+with the first one suppressed. In all of these the rejected version of a stored secret is forgotten, and the next run
+asks the store again, unless another run has found one that works.
 
 ## Refreshing
 
-`refreshInterval` on the service, or `withRefreshInterval` on one executor, refreshes on the first run after that time.
-It is off by default, and there is no background thread. Two calls do it by hand:
+`refreshInterval` on the service, or `withRefreshInterval` on one executor, refreshes a stored secret on the first run
+after that time since the current version was last read. It is off by default, and there is no background thread. Two
+calls do it by hand:
 
 - `executor.updateLatest()`, for one executor.
-- `secrets.updateLatest("prod/database")`, for every executor of a secret, by its name in the store. An operations
-  endpoint that calls it has to be authenticated.
+- `secrets.updateLatest("prod/database")`, for every executor in use of a stored secret, by its name in the store. It
+  returns how many. An operations endpoint that calls it has to be authenticated.
 
 What a refresh does depends on whether the executor recovers from rotations:
 
 | | Without `withAutoUpdateOn` | With `withAutoUpdateOn` |
 | --- | --- | --- |
 | `updateLatest()` | Reads the current version now. If that fails, it throws and keeps the version it has | Drops the version it has, and the next run reads |
-| After the interval | Reads on the next run. If that fails, it carries on with the version it has and tries again after another interval | Drops the version it has on the next run, which reads. If that fails, runs fail until the store answers. Each one asks again, so that it recovers at once |
+| After the interval | Reads on the next run. If that fails, it carries on with the version it has and tries again after another interval | Drops the version it has on the next run, which reads. If that fails, runs fail until the store answers, and each one asks again |
 
 To make a missing or malformed secret fail at startup, call `updateLatest()` there on an executor without
 `withAutoUpdateOn`. With it, run an action that checks the secret.
 
 Within a service, reads of the same secret and stage (current or previous) at the same time share one store call.
-`minRefetchInterval` also reuses an answer, even a failure, for a while after it, which limits the calls during an
-outage. It applies to refreshes by hand and to recovery too, so keep it shorter than the refresh interval. It is zero by
-default.
+`minRefetchInterval` also reuses an answer, even a failure or that there is no such secret, for a while after it, which
+limits the calls during an outage. It applies to refreshes by hand and to recovery too, which can then get an answer
+from before a rotation, so keep it shorter than the refresh interval. It is zero by default.
 
 ## Errors
 
@@ -171,7 +178,7 @@ default.
 | `IllegalStateException` | The service isn't configured right, the property has no value (at `build()`), or a listener used the executor that was calling it |
 | `IllegalArgumentException` | An interval isn't valid, or a reference has no name after the prefix |
 | `InvalidSecretFormatException`, a `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
-| `UnknownSecretException` | The store has no such secret |
+| `UnknownSecretException` | The store has no current version of the secret |
 | The store's own | The read this run made failed |
 | `SecretStoreException` | The read failed, and this run shared or reused it |
 | `SecretRefreshException` | `secrets.updateLatest` failed for some executor, after trying all of them |
@@ -181,28 +188,31 @@ default.
 The built-in types' `toString` shows no value, and the library's own exceptions and events never carry one. What others
 make isn't covered:
 
-- your action's exceptions, and the store's for the run that calls it, reach the caller as they are, also as suppressed
-  ones, so check that they don't quote the secret, as an HTTP client's can do with a URL. `SecretStoreException` has
-  only the class name of the store's and, when it can be copied, its stack trace, which names only code unless it was
-  set by hand;
+- your action's exceptions, and the store's for the run that calls it, reach the caller as they are, also as causes or
+  suppressed ones, so check that they don't quote the secret, as an HTTP client's can do with a URL.
+  `SecretStoreException` has only the class name of the store's and, when it can be copied, its stack trace, which names
+  only code unless it was set by hand;
 - your own secret types decide what they print;
-- the map's `toString` masks the values, but `get`, `values` and `entrySet` give them as they are.
+- the map's `toString` masks the values, but shows the keys, and `get`, `values` and `entrySet` give the values as they
+  are.
 
 ## Listeners
 
 - `withUpdateListener` is for installing the value somewhere else, such as a session signing key. It gets the first
-  value and each different one after it.
-- `lifecycleListener` on the service gets every fetch and use, without values. `CountingLifecycleListener` turns them
-  into counters for any metrics library; with Micrometer:
+  value and each different one after it, once each, even if it fails. Other threads may already be using the value while
+  it runs.
+- `lifecycleListener` on the service hears about the reads, uses and rejections of stored secrets, without values.
+  `CountingLifecycleListener` turns them into counters for any metrics library; with Micrometer:
 
   ```java
   .lifecycleListener(new CountingLifecycleListener((name, tags) ->
           registry.counter("secrets." + name, "secretName", tags.get("secretName")).increment()))
   ```
 
-They run on the thread that uses the executor, so keep them quick. An exception from either never reaches the code that
-runs the action. An update listener's goes to `onUpdateListenerFailure` and a lifecycle listener's is logged, both
-without the message. Neither listener can use the executor that is calling it.
+They run on the thread that uses the executor, so keep them quick. A lifecycle listener can be called by several threads
+at once. An exception from either never reaches the code that runs the action. An update listener's goes to
+`onUpdateListenerFailure` and a lifecycle listener's is logged, both without the message. Neither listener can use the
+executor that is calling it, and two update listeners must not use each other's executor, which can deadlock.
 
 ## Tokens for other services
 
@@ -212,12 +222,13 @@ HmacJwtGenerator<Target> tokens = new HmacJwtGenerator<>(secrets, Map.of(Target.
 String token = tokens.generate("web", Target.ORDERS);
 ```
 
-Each call signs a new token, with the subject it is given, that lasts 5 minutes. `HmacJwtGenerator.Options` changes that
+Each call signs a token, with the subject it is given, that lasts 5 minutes. `HmacJwtGenerator.Options` changes that
 and adds an issuer or an audience. Keys shorter than 64 bytes are refused, as
 [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518#section-3.2) requires for HS512. `Options.withMinKeyBytes` lowers
 that: use it only for keys already in use.
 
-The generator can't know that a service rejected a token, so refresh its keys by time or by name when they rotate.
+The generator can't know that a service rejected a token, so refresh stored keys by time or by name when they rotate. A
+key in the property itself needs a new generator.
 
 ## Tests
 
@@ -255,7 +266,8 @@ String accepted = key.run(secret -> {
 assertThat(accepted).isEqualTo("new");
 ```
 
-`remove` deletes a secret, `failNext` makes its next read fail, and `RecordingLifecycleListener` keeps the events.
+`remove` deletes both versions of a secret, `failNext` makes the next read of it from the store fail, and
+`RecordingLifecycleListener` keeps the events.
 
 ## Development
 
