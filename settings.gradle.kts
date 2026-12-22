@@ -5,7 +5,7 @@ pluginManagement {
     }
 
     plugins {
-        id("io.github.leanish.java-conventions") version "0.7.0"
+        id("io.github.leanish.java-conventions") version "0.7.1"
     }
 }
 
