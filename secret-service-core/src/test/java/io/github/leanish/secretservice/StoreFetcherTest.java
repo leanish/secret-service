@@ -89,6 +89,19 @@ class StoreFetcherTest {
         assertThat(calls).hasValue(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0, 60})
+    void callsAgainAfterTheClockFailed(int minRefetchSeconds) {
+        answer.countDown();
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), Duration.ofSeconds(minRefetchSeconds), clock);
+        clock.failNext();
+        assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).hasMessage("the clock is broken");
+
+        assertThat(fetcher.fetch("a", Stage.CURRENT).secret()).isPresent();
+
+        assertThat(calls).hasValue(2);
+    }
+
     @Test
     void keepsSecretsAndVersionsApart() {
         answer.countDown();

@@ -53,12 +53,15 @@ final class LifecycleEvents {
         report(() -> listener.onTimedRefreshFailure(secretName, RedactedException.of(failure)));
     }
 
+    /** Logging a failure is part of the report: a log handler that used the executor could wait for itself as well. */
     private void report(Runnable event) {
-        try {
-            lock.reporting(event);
-        } catch (Exception e) {
-            warn(RedactedException.of(e));
-        }
+        lock.reporting(() -> {
+            try {
+                event.run();
+            } catch (Exception e) {
+                warn(RedactedException.of(e));
+            }
+        });
     }
 
     /** The listener got no secret, but its exception may come from code that has one. */

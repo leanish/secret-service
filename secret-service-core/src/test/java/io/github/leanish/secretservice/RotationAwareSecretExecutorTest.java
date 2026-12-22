@@ -114,6 +114,34 @@ class RotationAwareSecretExecutorTest {
     }
 
     @Test
+    @Timeout(value = 30, threadMode = ThreadMode.SEPARATE_THREAD)
+    void refusesToBeUsedByALogHandlerToldOfAListenersFailure() throws Exception {
+        AtomicReference<SecretExecutor<SimpleSecret>> self = new AtomicReference<>();
+        List<Throwable> failures = new ArrayList<>();
+        SecretLifecycleListener listener = new SecretLifecycleListener() {
+            @Override
+            public void onLatestRetrieved(String secretName) {
+                throw new IllegalStateException("broken");
+            }
+        };
+        self.set(scenario.serviceBuilder().lifecycleListener(listener).build()
+                .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class)
+                .withAutoUpdateOn(Rejected.class)
+                .build());
+        scenario.rotate();
+
+        try (LifecycleLog ignored = new LifecycleLog(
+                entry -> failures.add(catchThrowable(() -> self.get().run(Scenario.rejecting("v1")))))) {
+            self.get().run(Scenario.rejecting());
+            scenario.rotate();
+
+            assertThat(self.get().run(Scenario.rejecting("v1"))).isEqualTo("v2");
+        }
+
+        assertThat(failures).hasSize(2).hasOnlyElementsOfType(IllegalStateException.class);
+    }
+
+    @Test
     void rejectsANullAction() {
         assertThatNullPointerException().isThrownBy(() -> scenario.rotationAware().run(null));
     }

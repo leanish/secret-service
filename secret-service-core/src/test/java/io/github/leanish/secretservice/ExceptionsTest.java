@@ -28,6 +28,21 @@ class ExceptionsTest {
     }
 
     @Test
+    void redactsAnExceptionThatFailsToGiveItsStackTrace() {
+        IllegalStateException original = new IllegalStateException(SECRET) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public StackTraceElement[] getStackTrace() {
+                throw new IllegalStateException(SECRET);
+            }
+        };
+
+        assertThat(RedactedException.of(original)).hasMessage(original.getClass().getName()).hasNoCause()
+                .hasNoSuppressedExceptions();
+    }
+
+    @Test
     void redactsTheCauseOfARejection() {
         Throwable cause = new IllegalStateException(SECRET);
 

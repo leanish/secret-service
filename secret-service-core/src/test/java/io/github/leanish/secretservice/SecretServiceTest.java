@@ -20,10 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -95,22 +93,7 @@ class SecretServiceTest {
 
     /** Runs an action while the listener throws this exception once and the log goes to the given consumer. */
     private String useWithAFailingLifecycleListener(RuntimeException failure, Consumer<LogRecord> log) {
-        Handler handler = new Handler() {
-            @Override
-            public void publish(LogRecord entry) {
-                log.accept(entry);
-            }
-
-            @Override
-            public void flush() { }
-
-            @Override
-            public void close() { }
-        };
-        Logger logger = Logger.getLogger(SecretLifecycleListener.class.getName());
-        logger.addHandler(handler);
-        logger.setUseParentHandlers(false);
-        try {
+        try (LifecycleLog ignored = new LifecycleLog(log)) {
             scenario.rotate();
             return scenario.serviceBuilder().lifecycleListener(new SecretLifecycleListener() {
                 @Override
@@ -118,9 +101,6 @@ class SecretServiceTest {
                     throw failure;
                 }
             }).build().executorBuilderFor("any", SimpleSecret.class).build().run(SimpleSecret::getSecret);
-        } finally {
-            logger.removeHandler(handler);
-            logger.setUseParentHandlers(true);
         }
     }
 

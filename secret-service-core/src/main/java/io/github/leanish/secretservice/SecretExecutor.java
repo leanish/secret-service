@@ -19,8 +19,8 @@ public interface SecretExecutor<T> {
      *
      * @return the action's result
      * @throws E when the action fails; after a failed second attempt, with the first failure as suppressed
-     * @throws SecretStoreException when another run was already reading the secret and the store failed; the run that calls the
-     *     store gets the store's own exception
+     * @throws SecretStoreException when the store failed and this run was waiting for another's read, or came within the
+     *     service's minimum refetch interval after it; the run that calls the store gets the store's own exception
      * @throws UnknownSecretException when the store has no such secret
      * @throws InvalidSecretFormatException when the stored secret can't be read as the secret's type
      */

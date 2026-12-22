@@ -7,8 +7,9 @@ rotated in an external store such as AWS Secrets Manager.
   it doesn't change.
 - The working version stays in memory. When the remote side rejects it, the action can run once more with another version.
 - Values are parsed into types whose `toString` shows nothing, and the library's own exceptions and events never carry them.
-  What others make isn't covered: your action's and the store's exceptions reach the caller as they are, also as
-  suppressed ones, and your own secret types decide what they print.
+  What others make isn't covered: your action's exceptions, and the store's for the run that calls it, reach the caller as
+  they are, also as suppressed ones, and your own secret types decide what they print. Runs that share or reuse a failed
+  read get a `SecretStoreException` instead, with only the class name and the stack trace of the store's.
 
 It only reads secrets. Creating and rotating them is up to the store, and what the action does with the value is up to the
 caller: the library can't stop an action from copying it.

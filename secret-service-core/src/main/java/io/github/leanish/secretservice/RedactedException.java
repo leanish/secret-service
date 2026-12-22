@@ -15,7 +15,11 @@ public final class RedactedException extends RuntimeException {
 
     private RedactedException(Throwable original) {
         super(original.getClass().getName());
-        setStackTrace(original.getStackTrace());
+        try {
+            setStackTrace(original.getStackTrace());
+        } catch (RuntimeException e) {
+            // An exception may override how it gives its stack trace, and fail. This one's own has to do then.
+        }
     }
 
     /** Stands in for the given exception, which isn't referenced. */

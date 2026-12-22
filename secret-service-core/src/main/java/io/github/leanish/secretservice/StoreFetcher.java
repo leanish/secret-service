@@ -82,13 +82,23 @@ final class StoreFetcher {
         }
 
         private Instant finish() {
-            Instant now = clock.instant();
+            Instant now = readClock();
             if (minRefetchInterval.isZero()) {
                 // Nothing may reuse the answer, whatever the clock does next, nor keep its payload in memory.
                 fetches.remove(key, this);
             }
             finishedAt = now;
             return now;
+        }
+
+        /** Without a finishing time the call would look unfinished forever, so nothing may find it if the clock fails. */
+        private Instant readClock() {
+            try {
+                return clock.instant();
+            } catch (RuntimeException e) {
+                fetches.remove(key, this);
+                throw e;
+            }
         }
     }
 }

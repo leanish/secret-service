@@ -21,7 +21,7 @@ final class ExecutorLock {
 
     /**
      * Fails when this thread is already changing the executor's state or reporting what it did, so the caller is one of
-     * its listeners. A listener that went on could wait for the very call it is part of.
+     * its listeners, or a log handler told of a listener's failure. Going on, it could wait for the very call it is part of.
      */
     void refuseListeners() {
         if (lock.isHeldByCurrentThread() || reporting.contains(Thread.currentThread())) {
