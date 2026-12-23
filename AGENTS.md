@@ -1,7 +1,7 @@
 # AGENTS
 
-A Java library that runs code with a secret and keeps it working while the secret rotates. The README describes the
-modules and their behavior.
+A Java library that runs code with a secret and keeps it working while the secret rotates. The README and
+`docs/reference.md` describe the modules and their behavior.
 
 ## Commands
 - `./gradlew check`: tests, Checkstyle, Spotless and coverage, on JDK 25. Run it after each change.
