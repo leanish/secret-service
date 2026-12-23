@@ -12,6 +12,19 @@ subprojects {
     apply(plugin = "java-library")
     apply(plugin = "io.github.leanish.java-conventions")
 
+    extensions.configure<PublishingExtension> {
+        publications.named<MavenPublication>("mavenJava") {
+            pom {
+                licenses {
+                    license {
+                        name = "The MIT License"
+                        url = "https://opensource.org/licenses/MIT"
+                    }
+                }
+            }
+        }
+    }
+
     extensions.configure<JavaPluginExtension> {
         // Keep IDE and tooling metadata aligned with the compile release target.
         sourceCompatibility = JavaVersion.toVersion(targetJavaVersion)
