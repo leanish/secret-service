@@ -49,7 +49,7 @@ Connection connection = new Database(secrets).connect(url);
 ```
 
 - **Create one service per application,** and build each executor once, where the secret is needed. Both are safe to share between threads.
-- **`run` calls the action on the same thread,** returns what it returns and throws what it throws.
+- **`run` calls the action on the same thread,** returns what it returns and throws what it throws. If the secret has to be read first and that fails, `run` throws that failure without calling the action.
 - **Don't keep the value outside the action:** a copy isn't refreshed, and the library can't stop an action from making one.
 
 ## Reading from a store
@@ -66,7 +66,7 @@ SecretService secrets = SecretService.builder()
 
 A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set to `aws-secret:prod/database`, the same `Database` uses the stored secret `prod/database`, whose value has the same format. Any other value is the secret itself.
 
-**Choose a prefix that no secret in a property can start with** (only a `RawSecret` could), because what follows it is sent to the store as a name. The other way round, a reference with a mistake in its prefix is read as the secret: a `RawSecret` takes it, and the other types fail at `build()` because it isn't JSON.
+**Choose a prefix that no secret in a property can start with** (only a `RawSecret` could), because what follows it is sent to the store as a name. An empty one, or one that starts with whitespace or `{`, is refused. The other way round, a reference with a mistake in its prefix is read as the secret: a `RawSecret` takes it, and the other types fail at `build()` because it isn't JSON.
 
 **When it is read.** The property is read when the executor is built, so a change to it needs a new executor. A secret in the property itself is parsed then, and never changes for that executor. A stored one is read on the first run, or before it by a refresh by hand if the executor has no `withAutoUpdateOn`, so building never fails because of the store.
 
@@ -85,7 +85,7 @@ A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set
 | `RawSecret` | anything, not parsed, such as a key stored as plain text |
 | your own class | an object Jackson can bind, with snake_case names |
 
-Except for `RawSecret`, a payload has to be one JSON object without repeated keys, and the built-in types' values have to be strings. The map has all the keys, and the other types ignore those they don't know.
+Except for `RawSecret`, a payload has to be one JSON object without repeated keys, and the values that a built-in type takes have to be strings. The map has all the keys, and the other types ignore those they don't know.
 
 **Your own class** has to be immutable, because concurrent actions share one instance. Check its fields in its constructor, because a missing one may arrive as null, and mask its `toString` with `SecretMask`.
 
@@ -110,8 +110,10 @@ login.run(credentials -> {
 After such a failure of a stored secret, the action can run once more, with the first of these:
 
 1. the version that another run has found meanwhile;
-2. the store's current version;
-3. a different previous version, only if the current one is the one that failed.
+2. the store's current version, if it isn't the one that failed;
+3. the store's previous version, if the current one is the one that failed and this one is different.
+
+If one of these reads fails, it doesn't go on to the next.
 
 The version that succeeds is normally used from then on, the previous one included, until it is rejected or refreshed. A refresh during the retry wins over it.
 
@@ -136,7 +138,7 @@ In all of these the rejected version of a stored secret is forgotten, and the ne
 `refreshInterval` on the service, or `withRefreshInterval` on one executor, refreshes a stored secret on the first run after that time since the current version was last read. It is off by default, and there is no background thread. Two calls do it by hand:
 
 - `executor.updateLatest()`, for one executor.
-- `secrets.updateLatest("prod/database")`, for every executor in use of a stored secret, by its name in the store. It returns how many. An operations endpoint that calls it has to be authenticated.
+- `secrets.updateLatest("prod/database")`, for every executor in use of a stored secret, by its name in the store. It returns how many it called. An operations endpoint that calls it has to be authenticated.
 
 What a refresh does depends on whether the executor recovers from rotations:
 
@@ -144,6 +146,8 @@ What a refresh does depends on whether the executor recovers from rotations:
 | --- | --- | --- |
 | `updateLatest()` | Reads the current version now. If that fails, it throws and keeps the version it has | Drops the version it has, and the next run reads |
 | After the interval | Reads on the next run. If that fails, it carries on with the version it has and tries again after another interval | Drops the version it has on the next run, which reads. If that fails, runs fail until the store answers, and each one asks again |
+
+**A refresh by time that fails without `withAutoUpdateOn`** goes only to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
 
 **To make a missing or malformed secret fail at startup,** call `updateLatest()` there on an executor without `withAutoUpdateOn`. With it, run an action that checks the secret.
 
@@ -155,7 +159,7 @@ What a refresh does depends on whether the executor recovers from rotations:
 | --- | --- |
 | `IllegalStateException` | The service isn't configured right, the property has no value (at `build()`), or a listener used the executor that was calling it |
 | `IllegalArgumentException` | An interval isn't valid, or a reference has no name after the prefix |
-| `InvalidSecretFormatException`, a `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
+| `InvalidSecretFormatException`, a subclass of `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
 | `UnknownSecretException` | The store has no current version of the secret |
 | The store's own | The read this run made failed |
 | `SecretStoreException` | The read failed, and this run shared or reused it |
@@ -165,13 +169,13 @@ What a refresh does depends on whether the executor recovers from rotations:
 
 The built-in types' `toString` shows no value. The library's exceptions and events show the names of properties and stored secrets, so keep secret values out of names. What others make isn't covered:
 
-- **Exceptions of your action, and of the store for the run that calls it,** reach the caller as they are, also as causes or suppressed ones. Check that they don't quote the secret, as an HTTP client's can do with a URL. `SecretStoreException` has only the class name of the store's and, when it can be copied, its stack trace, which names only code unless it was set by hand.
+- **Exceptions of your action, and of the store for the run that calls it,** reach the caller as they are, also as causes or suppressed ones. Check that they don't quote the secret, as an HTTP client's can do with a URL. For a shared or reused failure, `SecretStoreException` names the secret, and its cause has only the class name of the original and, when it can be copied, its stack trace, which names only code unless it was set by hand.
 - **Your own secret types** decide what they print.
 - **The map's `toString`** masks the values, but shows the keys. `get`, `values` and `entrySet` give the values as they are.
 
 ## Listeners
 
-- **`withUpdateListener`** is for installing the value somewhere else, such as a session signing key. It gets the first value and is called again when its content changes. If it fails, it isn't called again until the next change. Other threads may already be using the value while it runs.
+- **`withUpdateListener`** is for installing the value somewhere else, such as a session signing key. It gets the first value that the executor keeps, and is called again when its content changes. With `withAutoUpdateOn`, a value is kept once an action has succeeded with it, so the first can be the previous version. If it fails, it isn't called again until the next change. Other threads may already be using the value while it runs.
 - **`lifecycleListener`** on the service hears about the reads, uses and rejections of stored secrets, without values. `CountingLifecycleListener` turns them into counters for any metrics library; with Micrometer:
 
   ```java
