@@ -143,6 +143,35 @@ class RotationAwareConcurrencyTest {
     }
 
     @Test
+    void aRejectionAfterADueRefreshDoesNotJoinTheRecoveryFromBeforeIt() throws Exception {
+        executor = scenario.rotationAware(service -> service.refreshInterval(Duration.ofMinutes(5)));
+        executor.run(Scenario.rejecting());
+        scenario.rotate();
+        Steps early = new Steps();
+        Steps late = new Steps();
+        Steps refreshing = new Steps();
+        Future<String> earlyRun = start(early);
+        Future<String> lateRun = start(late);
+        late.onV1.awaitStart();
+        rejectV1AndReachV2(early);
+
+        scenario.rotate();
+        scenario.clock().advance(Duration.ofMinutes(5));
+        Future<String> refreshingRun = start(refreshing);
+        refreshing.afterV1.awaitStart();
+        late.onV1.accepted.complete(false);
+        late.afterV1.accepted.complete(true);
+
+        assertThat(lateRun.get()).isEqualTo("v3");
+        early.afterV1.accepted.complete(true);
+        refreshing.afterV1.accepted.complete(true);
+        assertThat(earlyRun.get()).isEqualTo("v2");
+        assertThat(refreshingRun.get()).isEqualTo("v3");
+        executor.run(Scenario.rejecting());
+        assertThat(scenario.takeLog()).endsWith("cachedSuccess v3");
+    }
+
+    @Test
     void aSuccessWinsOverAnEarlierFailureOfTheSameRecovery() throws Exception {
         scenario.rotate();
         Steps failing = new Steps();
