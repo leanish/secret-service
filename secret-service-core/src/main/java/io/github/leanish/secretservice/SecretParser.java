@@ -53,10 +53,6 @@ final class SecretParser<T> {
                 : new SecretParser<>((Function<String, T>) builtIn);
     }
 
-    static SecretParser<Map<String, String>> ofStringMap() {
-        return new SecretParser<>(payload -> stringMap(object(payload)));
-    }
-
     /**
      * Reads a payload.
      *

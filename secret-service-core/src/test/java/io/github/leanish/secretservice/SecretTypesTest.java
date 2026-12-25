@@ -88,8 +88,8 @@ class SecretTypesTest {
 
     @Test
     void givesAMapThatMasksItsValuesAndCannotChange() {
-        Map<String, String> secret = service("{\"host\": \"" + VALUE + "\"}").executorBuilderFor("any").build()
-                .run(map -> map);
+        @SuppressWarnings("unchecked") // it only accepts strings
+        Map<String, String> secret = read("{\"host\": \"" + VALUE + "\"}", Map.class);
 
         assertThat(secret).isEqualTo(Map.of("host", VALUE)).hasToString("{host=...}");
         assertThat(secret.get("host")).isEqualTo(VALUE);
@@ -100,7 +100,6 @@ class SecretTypesTest {
         assertThat(secret.containsKey(null)).isFalse();
         assertThatThrownBy(() -> secret.put("host", "x")).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> secret.entrySet().clear()).isInstanceOf(UnsupportedOperationException.class);
-        assertThat(read("{\"host\": \"" + VALUE + "\"}", Map.class)).hasToString("{host=...}");
     }
 
     @ParameterizedTest

@@ -52,7 +52,8 @@ class SecretServiceTest {
         SecretService service = scenario.serviceBuilder().minRefetchInterval(Duration.ofMinutes(1)).build();
 
         String simple = service.executorBuilderFor("a", SimpleSecret.class).build().run(SimpleSecret::getSecret);
-        Map<String, String> map = service.executorBuilderFor("b").build().run(secret -> secret);
+        @SuppressWarnings("unchecked") // it only accepts strings
+        Map<String, String> map = service.executorBuilderFor("b", Map.class).build().run(secret -> secret);
 
         assertThat(simple).isEqualTo("v1");
         assertThat(map).containsExactly(Map.entry("secret", "v1"));
@@ -169,9 +170,9 @@ class SecretServiceTest {
 
         @Test
         void worksWithInlineValuesOnly() {
-            SecretService service = SecretService.builder().propertySource(name -> "{\"key\": \"value\"}").build();
+            SecretService service = SecretService.builder().propertySource(name -> "{\"secret\": \"value\"}").build();
 
-            String value = service.executorBuilderFor("any").build().run(secret -> secret.get("key"));
+            String value = service.executorBuilderFor("any", SimpleSecret.class).build().run(SimpleSecret::getSecret);
 
             assertThat(value).isEqualTo("value");
             assertThat(service.updateLatest("any")).isZero();
@@ -182,7 +183,7 @@ class SecretServiceTest {
             SecretService service = scenario.serviceBuilder().build();
             SecretExecutorBuilder<SimpleSecret> builder = service.executorBuilderFor("any", SimpleSecret.class);
 
-            assertThatNullPointerException().isThrownBy(() -> service.executorBuilderFor(null));
+            assertThatNullPointerException().isThrownBy(() -> service.executorBuilderFor(null, SimpleSecret.class));
             assertThatNullPointerException().isThrownBy(() -> service.executorBuilderFor("any", null));
             assertThatNullPointerException().isThrownBy(() -> service.updateLatest(null));
             assertThatNullPointerException().isThrownBy(() -> builder.withAutoUpdateOn(null));
