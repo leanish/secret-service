@@ -41,7 +41,7 @@ final class SecretCache<T> {
         return slot;
     }
 
-    /** The held version, after reading it if there is none or a refresh is due. A due refresh that fails changes nothing. */
+    /** The held version, after reading it if there is none or a refresh is due. If a due refresh fails, it keeps the old one. */
     SecretVersion<T> get() {
         if (slot.isEmpty()) {
             return lock.locked(() -> slot.version().map(this::use).orElseGet(this::refresh));
