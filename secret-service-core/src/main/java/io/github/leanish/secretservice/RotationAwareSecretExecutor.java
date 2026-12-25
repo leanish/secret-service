@@ -68,7 +68,11 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     @Override
     public void updateLatest() {
         lock.refuseListeners();
-        cache.clear();
+        lock.locked(() -> {
+            cache.clear();
+            // It keeps the versions it read, and nothing can join it any more.
+            ongoingRecovery = Optional.empty();
+        });
     }
 
     private Attempt firstAttempt() {
