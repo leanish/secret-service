@@ -46,7 +46,7 @@ class TestSecretServiceTest {
                 Map.of("orders", SECRET, "database", Map.of("host", "localhost")));
 
         SimpleSecret simple = service.executorBuilderFor("orders", SimpleSecret.class).build().run(secret -> secret);
-        String host = service.executorBuilderFor("database").build().run(secret -> secret.get("host"));
+        Object host = service.executorBuilderFor("database", Map.class).build().run(secret -> secret.get("host"));
 
         assertThat(simple).isSameAs(SECRET);
         assertThat(host).isEqualTo("localhost");
@@ -62,18 +62,6 @@ class TestSecretServiceTest {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> service.executorBuilderFor("orders", JwtSecret.class).build())
                 .withMessageContaining("orders").withMessageNotContaining("known");
-        assertThatIllegalArgumentException().isThrownBy(() -> service.executorBuilderFor("orders").build());
-    }
-
-    @Test
-    void refusesAMapOfAnythingButStrings() {
-        for (Map<?, ?> map : List.of(Map.of("port", 5432), Map.of(5432, "port"))) {
-            SecretService service = TestSecretService.ofValue(map);
-
-            assertThatIllegalArgumentException().isThrownBy(() -> service.executorBuilderFor("database").build())
-                    .withMessageContaining("map of strings").withMessageNotContaining("5432");
-            assertThat(service.executorBuilderFor("database", Map.class).build()).isNotNull();
-        }
     }
 
     @Test
