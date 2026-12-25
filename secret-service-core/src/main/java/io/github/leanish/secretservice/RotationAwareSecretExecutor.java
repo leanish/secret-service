@@ -10,37 +10,34 @@ import java.util.Optional;
 
 import org.jspecify.annotations.Nullable;
 
+import io.github.leanish.secretservice.SecretCache.Slot;
+
 /**
- * Runs actions with the version it holds and, when the action rejects it, once more with another one.
+ * Runs actions with the version its cache holds and, when the action rejects it, once more with another one.
  *
- * <p>Threads run actions freely. What orders their effects is the state: each run remembers the state object it started
- * from, and may change the executor only while that object, or the empty one its own recovery left, is still current.
- * Every change makes a new object, so holding a version again is another state. So does starting a recovery with nothing
- * held: an older one that left the executor so can't adopt any more.
+ * <p>Threads run actions freely. What orders their effects is the cache's slot: each run remembers the one it started from,
+ * and may change the cache only while that slot, or the empty one its own recovery left, is still there. Starting a recovery
+ * with nothing held also makes a new slot: an older one that left the cache so can't adopt any more.
  */
 final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
     private final Class<? extends Exception> trigger;
     private final SecretSource<T> source;
-    private final RefreshTimer timer;
-    private final UpdateNotifier<T> notifier;
+    private final SecretCache<T> cache;
     private final LifecycleEvents events;
     private final ExecutorLock lock;
-    private volatile State<T> state = new Empty<>();
-    /** What runs rejected in the current state join. Only used under the lock. */
+    /** What runs rejected in the slot it started from join, while the cache has that slot. Only used under the lock. */
     private Optional<Recovery> ongoingRecovery = Optional.empty();
 
     RotationAwareSecretExecutor(
             Class<? extends Exception> trigger,
             SecretSource<T> source,
-            RefreshTimer timer,
-            UpdateNotifier<T> notifier,
+            SecretCache<T> cache,
             LifecycleEvents events,
             ExecutorLock lock) {
         this.trigger = trigger;
         this.source = source;
-        this.timer = timer;
-        this.notifier = notifier;
+        this.cache = cache;
         this.events = events;
         this.lock = lock;
     }
@@ -71,21 +68,17 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     @Override
     public void updateLatest() {
         lock.refuseListeners();
-        lock.locked(() -> become(new Empty<>()));
+        cache.clear();
     }
 
     private Attempt firstAttempt() {
-        if (timer.isDue()) {
-            lock.locked(() -> {
-                if (state instanceof Holding && timer.isDue()) {
-                    become(new Empty<>());
-                }
-            });
-        }
-        State<T> start = state;
-        if (start instanceof Holding<T> holding) {
-            return new HeldAttempt(holding);
-        }
+        cache.clearIfDue();
+        Slot<T> start = cache.slot();
+        return start.version().<Attempt>map(version -> new HeldAttempt(version, start))
+                .orElseGet(() -> firstReadFrom(start));
+    }
+
+    private Attempt firstReadFrom(Slot<T> start) {
         // Not shared with other runs: each one that finds nothing held asks the store.
         Recovery own = new Recovery(start);
         return new FetchedAttempt(own.current.get(), own);
@@ -132,38 +125,24 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
         }
     }
 
-    private void become(State<T> next) {
-        state = next;
-        ongoingRecovery = Optional.empty();
-    }
-
-    /** The recovery from the current state: the ongoing one, or a new one that others can join. */
+    /** The recovery from the current slot: the ongoing one, or a new one that others can join. */
     private Recovery recoverFromHere() {
         return lock.locked(() -> {
-            Recovery recovery = ongoingRecovery.orElseGet(this::startRecovery);
+            Recovery recovery = ongoingRecovery.filter(ongoing -> ongoing.start == cache.slot())
+                    .orElseGet(this::startRecovery);
             ongoingRecovery = Optional.of(recovery);
             return recovery;
         });
     }
 
     private Recovery startRecovery() {
-        if (state instanceof Empty) {
-            become(new Empty<>());
-        }
-        return new Recovery(state);
+        Slot<T> held = cache.slot();
+        return new Recovery(held.isEmpty() ? cache.clear() : held);
     }
 
-    private sealed interface State<T> { }
-
-    private static final class Empty<T> implements State<T> { }
-
-    private static final class Holding<T> implements State<T> {
-
-        private final SecretVersion<T> version;
-
-        Holding(SecretVersion<T> version) {
-            this.version = version;
-        }
+    /** Tries what another run or a refresh put in the cache after the slot a run started from, if anything. */
+    private Optional<Attempt> heldSince(Slot<T> start, Slot<T> now) {
+        return now == start ? Optional.empty() : now.version().map(version -> new HeldAttempt(version, now));
     }
 
     /** One version being tried, and what the outcome changes. */
@@ -190,13 +169,13 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
         abstract void failedAgain(boolean rejected);
     }
 
-    /** Tries the version the executor holds. */
+    /** Tries the version the cache holds. */
     private final class HeldAttempt extends Attempt {
 
-        private final Holding<T> held;
+        private final Slot<T> held;
 
-        HeldAttempt(Holding<T> held) {
-            super(held.version);
+        HeldAttempt(SecretVersion<T> version, Slot<T> held) {
+            super(version);
             this.held = held;
         }
 
@@ -213,17 +192,14 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
         @Override
         Optional<Attempt> next() {
             Recovery recovery = recoverFromHere();
-            if (recovery.start != held && recovery.start instanceof Holding<T> newer) {
-                return Optional.of(new HeldAttempt(newer));
-            }
-            return recovery.next(version());
+            return heldSince(held, recovery.start).or(() -> recovery.next(version()));
         }
 
         @Override
         void failedAgain(boolean rejected) {
             if (rejected) {
                 lock.locked(() -> {
-                    if (state == held) {
+                    if (cache.slot() == held) {
                         recoverFromHere().fail();
                     }
                 });
@@ -253,11 +229,7 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
         @Override
         Optional<Attempt> next() {
-            State<T> now = state;
-            if (now != recovery.start && now instanceof Holding<T> newer) {
-                return Optional.of(new HeldAttempt(newer));
-            }
-            return recovery.next(version());
+            return heldSince(recovery.start, cache.slot()).or(() -> recovery.next(version()));
         }
 
         @Override
@@ -266,18 +238,18 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
         }
     }
 
-    /** What is read to replace one state. Runs that share it read each version once and settle its outcome together. */
+    /** What is read to replace one slot. Runs that share it read each version once and settle its outcome together. */
     private final class Recovery {
 
-        private final State<T> start;
+        private final Slot<T> start;
         private final SharedCall<SecretVersion<T>> current =
                 new SharedCall<>(source.secretName(), source::current);
         private final SharedCall<Optional<SecretVersion<T>>> previous =
                 new SharedCall<>(source.secretName(), source::previous);
-        /** The empty state this recovery left after a failure. Another run that shares it may still succeed. */
-        private Optional<State<T>> cleared = Optional.empty();
+        /** The empty slot this recovery left after a failure. Another run that shares it may still succeed. */
+        private Optional<Slot<T>> cleared = Optional.empty();
 
-        Recovery(State<T> start) {
+        Recovery(Slot<T> start) {
             this.start = start;
         }
 
@@ -297,10 +269,10 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
         void adopt(SecretVersion<T> version) {
             lock.locked(() -> {
-                if (state == start || cleared.filter(empty -> state == empty).isPresent()) {
-                    events.freshSuccess(version);
-                    become(new Holding<>(version));
-                    notifier.notifyIfNew(version);
+                Slot<T> now = cache.slot();
+                if (now == start || cleared.filter(empty -> now == empty).isPresent()) {
+                    cache.hold(version);
+                    ongoingRecovery = Optional.empty();
                 }
             });
         }
@@ -308,10 +280,9 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
         /** Drops the version held at the start, and lets later rejections start another recovery. */
         void fail() {
             lock.locked(() -> {
-                if (state == start && start instanceof Holding) {
-                    Empty<T> empty = new Empty<>();
-                    cleared = Optional.of(empty);
-                    become(empty);
+                if (cache.slot() == start && !start.isEmpty()) {
+                    cleared = Optional.of(cache.clear());
+                    ongoingRecovery = Optional.empty();
                 } else if (ongoingRecovery.filter(ongoing -> ongoing == this).isPresent()) {
                     ongoingRecovery = Optional.empty();
                 }
