@@ -131,7 +131,7 @@ Three rules for the action:
 | Reading a version failed | The action's exception, with that failure as a suppressed one |
 | The second attempt failed too | The second exception, with the first one suppressed |
 
-In all of these the rejected version of a stored secret is forgotten, and the next run asks for the current one again, unless another run has found one that works. Within `minRefetchInterval`, it can get the same answer.
+In all of these the rejected version of a stored secret is forgotten, and the next run asks for the current one again, unless another run has found one that works.
 
 ## Refreshing
 
@@ -151,7 +151,7 @@ What a refresh does depends on whether the executor recovers from rotations:
 
 **To make a missing or malformed secret fail at startup,** call `updateLatest()` there on an executor without `withAutoUpdateOn`. With it, run an action that checks the secret.
 
-**To limit calls to the store:** within a service, reads of the same secret and stage (current or previous) at the same time share one call. `minRefetchInterval` also reuses an answer for a while after it, even a failure or that there is no such secret, which limits the calls during an outage. It is zero by default. It applies to refreshes by hand and to recovery too, which can then get an answer from before a rotation, so keep it shorter than the refresh interval.
+**To limit calls to the store,** within a service, reads of the same secret and stage (current or previous) at the same time share one call.
 
 ## Errors
 
@@ -162,14 +162,14 @@ What a refresh does depends on whether the executor recovers from rotations:
 | `InvalidSecretFormatException`, a subclass of `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
 | `UnknownSecretException` | The store has no current version of the secret |
 | The store's own | The read this run made failed |
-| `SecretStoreException` | The read failed, and this run shared or reused it |
+| `SecretStoreException` | The read failed, and this run was waiting for it |
 | `SecretRefreshException` | `secrets.updateLatest` failed for some executor, after trying all of them |
 
 ### What can show a secret
 
 The built-in types' `toString` shows no value. The library's exceptions and events show the names of properties and stored secrets, so keep secret values out of names. What others make isn't covered:
 
-- **Exceptions of your action, and of the store for the run that calls it,** reach the caller as they are, also as causes or suppressed ones. Check that they don't quote the secret, as an HTTP client's can do with a URL. For a shared or reused failure, `SecretStoreException` names the secret, and its cause has only the class name of the original and, when it can be copied, its stack trace, which names only code unless it was set by hand.
+- **Exceptions of your action, and of the store for the run that calls it,** reach the caller as they are, also as causes or suppressed ones. Check that they don't quote the secret, as an HTTP client's can do with a URL. For a shared failure, `SecretStoreException` names the secret, and its cause has only the class name of the original and, when it can be copied, its stack trace, which names only code unless it was set by hand.
 - **Your own secret types** decide what they print.
 - **The map's `toString`** masks the values, but shows the keys. `get`, `values` and `entrySet` give the values as they are.
 

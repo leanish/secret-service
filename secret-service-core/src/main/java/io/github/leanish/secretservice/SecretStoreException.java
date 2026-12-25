@@ -8,8 +8,8 @@ package io.github.leanish.secretservice;
 import java.util.Objects;
 
 /**
- * A problem with what a store returned, or a store failure that another caller already received, either while this one
- * waited for the same read or within {@link SecretServiceBuilder#minRefetchInterval} after it.
+ * A problem with what a store returned, or a store failure that another caller received while this one waited for the
+ * same read.
  */
 public class SecretStoreException extends RuntimeException {
 

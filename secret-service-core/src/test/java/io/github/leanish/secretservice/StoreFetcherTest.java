@@ -67,7 +67,7 @@ class StoreFetcherTest {
 
     @Test
     void sharesACallBetweenFetchesAtTheSameTime() throws Exception {
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), Duration.ZERO, clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
         List<Future<Answer>> fetches = fetchTogether(fetcher);
 
         for (Future<Answer> fetch : fetches) {
@@ -80,7 +80,7 @@ class StoreFetcherTest {
     @Test
     void callsAgainForALaterFetchWhateverTheClockDoes() {
         answer.countDown();
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), Duration.ZERO, clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
 
         fetcher.fetch("a", Stage.CURRENT);
         clock.advance(Duration.ofHours(-1));
@@ -89,11 +89,10 @@ class StoreFetcherTest {
         assertThat(calls).hasValue(2);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {0, 60})
-    void callsAgainAfterTheClockFailed(int minRefetchSeconds) {
+    @Test
+    void callsAgainAfterTheClockFailed() {
         answer.countDown();
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), Duration.ofSeconds(minRefetchSeconds), clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
         clock.beforeNextReading(() -> {
             throw new IllegalStateException("the clock is broken");
         });
@@ -109,28 +108,11 @@ class StoreFetcherTest {
     }
 
     @Test
-    void reportsTheStoresFailureWhenTheClockFailsToo() {
-        answer.countDown();
-        IllegalStateException failure = new IllegalStateException("access denied");
-        StoreFetcher fetcher = new StoreFetcher(store(() -> {
-            throw failure;
-        }), Duration.ofMinutes(1), clock);
-
-        for (int i = 0; i < 2; i++) {
-            clock.beforeNextReading(() -> {
-                throw new IllegalStateException("the clock is broken");
-            });
-            assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isSameAs(failure);
-        }
-        assertThat(calls).hasValue(2);
-    }
-
-    @Test
     void callsAgainAfterAnErrorOfTheStore() {
         answer.countDown();
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
             throw new StackOverflowError();
-        }), Duration.ofMinutes(1), clock);
+        }), clock);
 
         assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
         assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
@@ -138,15 +120,18 @@ class StoreFetcherTest {
     }
 
     @Test
-    void keepsSecretsAndVersionsApart() {
-        answer.countDown();
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), Duration.ofMinutes(1), clock);
+    void keepsSecretsAndVersionsApart() throws Exception {
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
+        Future<Answer> first = threads.submit(() -> fetcher.fetch("a", Stage.CURRENT));
+        await(called);
 
-        fetcher.fetch("a", Stage.CURRENT);
-        fetcher.fetch("b", Stage.CURRENT);
-
-        assertThat(calls).hasValue(2);
         assertThat(fetcher.fetch("a", Stage.PREVIOUS).secret()).isEmpty();
+        Future<Answer> second = threads.submit(() -> fetcher.fetch("b", Stage.CURRENT));
+        org.awaitility.Awaitility.await().until(() -> calls.get() == 2);
+        answer.countDown();
+
+        assertThat(first.get().secret().orElseThrow().payload())
+                .isNotEqualTo(second.get().secret().orElseThrow().payload());
     }
 
     /** A future treats these two as its own when it fails with them. */
@@ -159,7 +144,7 @@ class StoreFetcherTest {
                 IllegalStateException.class, new IllegalStateException("s3cr3t")).get(type);
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
             throw original;
-        }), Duration.ZERO, clock);
+        }), clock);
 
         List<Throwable> failures = new ArrayList<>();
         for (Future<Answer> fetch : fetchTogether(fetcher)) {
@@ -176,7 +161,7 @@ class StoreFetcherTest {
     void releasesTheOthersWhenTheStoreEndsInAnError() throws Exception {
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
             throw new StackOverflowError();
-        }), Duration.ZERO, clock);
+        }), clock);
         List<Future<Answer>> fetches = fetchTogether(fetcher);
 
         assertThatThrownBy(fetches.getFirst()::get).hasCauseInstanceOf(StackOverflowError.class);
