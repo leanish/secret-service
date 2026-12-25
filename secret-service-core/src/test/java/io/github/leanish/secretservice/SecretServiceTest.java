@@ -49,14 +49,13 @@ class SecretServiceTest {
     @Test
     void readsOneSecretAsDifferentTypes() {
         scenario.rotate();
-        SecretService service = scenario.serviceBuilder().minRefetchInterval(Duration.ofMinutes(1)).build();
+        SecretService service = scenario.serviceBuilder().build();
 
         String simple = service.executorBuilderFor("a", SimpleSecret.class).build().run(SimpleSecret::getSecret);
         Map<String, String> map = service.executorBuilderFor("b").build().run(secret -> secret);
 
         assertThat(simple).isEqualTo("v1");
         assertThat(map).containsExactly(Map.entry("secret", "v1"));
-        assertThat(scenario.currentFetches()).isEqualTo(1);
     }
 
     @Test
@@ -157,13 +156,10 @@ class SecretServiceTest {
         @Test
         void refusesIntervalsThatMakeNoSense() {
             SecretServiceBuilder zeroRefresh = scenario.serviceBuilder().refreshInterval(Duration.ZERO);
-            SecretServiceBuilder negativeRefetch = scenario.serviceBuilder()
-                    .minRefetchInterval(Duration.ofMillis(-1));
             SecretExecutorBuilder<SimpleSecret> executor = scenario.serviceBuilder().build()
                     .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class);
 
             assertThatIllegalArgumentException().isThrownBy(zeroRefresh::build);
-            assertThatIllegalArgumentException().isThrownBy(negativeRefetch::build);
             assertThatIllegalArgumentException().isThrownBy(() -> executor.withRefreshInterval(Duration.ZERO));
         }
 

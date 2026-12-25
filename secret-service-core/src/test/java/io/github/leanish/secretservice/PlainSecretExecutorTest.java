@@ -11,10 +11,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -291,83 +288,6 @@ class PlainSecretExecutorTest {
 
         private String use() {
             return executor.run(SimpleSecret::getSecret);
-        }
-    }
-
-    @Nested
-    class ReusingAnswers {
-
-        private static final Duration HALF_A_MINUTE = Duration.ofSeconds(30);
-
-        private final SecretExecutor<SimpleSecret> executor =
-                scenario.plain(service -> service.minRefetchInterval(HALF_A_MINUTE));
-
-        @Test
-        void callsTheStoreAgainOnceTheIntervalHasPassed() {
-            holdingV1(executor);
-            scenario.rotate();
-
-            scenario.clock().advance(Duration.ofSeconds(20));
-            executor.updateLatest();
-            scenario.clock().advance(Duration.ofSeconds(10).minus(ONE_MILLISECOND));
-            executor.updateLatest();
-            assertThat(scenario.currentFetches()).isEqualTo(1);
-            assertThat(executor.<String, RuntimeException>run(SimpleSecret::getSecret)).isEqualTo("v1");
-
-            scenario.clock().advance(ONE_MILLISECOND);
-            executor.updateLatest();
-            assertThat(scenario.currentFetches()).isEqualTo(2);
-            assertThat(executor.<String, RuntimeException>run(SimpleSecret::getSecret)).isEqualTo("v2");
-        }
-
-        @Test
-        void followsAClockThatJumps() {
-            holdingV1(executor);
-
-            scenario.clock().advance(Duration.ofHours(-1));
-            executor.updateLatest();
-            assertThat(scenario.currentFetches()).isEqualTo(1);
-
-            scenario.clock().advance(Duration.ofHours(2));
-            executor.updateLatest();
-            assertThat(scenario.currentFetches()).isEqualTo(2);
-        }
-
-        @Test
-        void givesEachCallerItsOwnExceptionForOneFailure() throws Exception {
-            scenario.store().failNext(Scenario.SECRET, new IllegalStateException("throttled"));
-
-            Set<Throwable> failures = failuresOfManyRefreshes();
-
-            assertThat(failures).hasSize(100);
-            assertThat(failures).filteredOn(IllegalStateException.class::isInstance).hasSize(1);
-            assertThat(failures).filteredOn(SecretStoreException.class::isInstance).hasSize(99)
-                    .allSatisfy(failure -> assertThat(failure).hasMessageContaining(Scenario.SECRET)
-                            .cause().isInstanceOf(RedactedException.class)
-                            .hasMessage(IllegalStateException.class.getName()));
-            assertThat(scenario.currentFetches()).isEqualTo(1);
-        }
-
-        @Test
-        void givesEachCallerItsOwnExceptionForOneAbsence() throws Exception {
-            Set<Throwable> failures = failuresOfManyRefreshes();
-
-            assertThat(failures).hasSize(100).hasOnlyElementsOfType(UnknownSecretException.class);
-            assertThat(scenario.currentFetches()).isEqualTo(1);
-        }
-
-        private Set<Throwable> failuresOfManyRefreshes() throws Exception {
-            Set<Throwable> failures = Collections.newSetFromMap(new IdentityHashMap<>());
-            try (ExecutorService threads = Executors.newFixedThreadPool(20)) {
-                List<Future<Throwable>> results = new ArrayList<>();
-                for (int i = 0; i < 100; i++) {
-                    results.add(threads.submit(() -> catchThrowable(executor::updateLatest)));
-                }
-                for (Future<Throwable> result : results) {
-                    failures.add(result.get());
-                }
-            }
-            return failures;
         }
     }
 }
