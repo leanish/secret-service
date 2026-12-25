@@ -89,10 +89,11 @@ final class DefaultSecretService implements SecretService {
         RefreshTimer timer = new RefreshTimer(settings.refreshInterval(), clock);
         SecretSource<T> source = new SecretSource<>(secretName, external.fetcher(), settings.parser(), timer, events);
         UpdateNotifier<T> notifier = new UpdateNotifier<>(secretName, settings.updateListener(), events);
+        SecretCache<T> cache = new SecretCache<>(source, timer, notifier, events, lock);
         Class<? extends Exception> trigger = settings.trigger();
         SecretExecutor<T> executor = trigger == null
-                ? new PlainSecretExecutor<>(source, timer, notifier, events, lock)
-                : new RotationAwareSecretExecutor<>(trigger, source, timer, notifier, events, lock);
+                ? new PlainSecretExecutor<>(cache, lock)
+                : new RotationAwareSecretExecutor<>(trigger, source, cache, events, lock);
         registry.register(secretName, executor);
         return executor;
     }
