@@ -18,6 +18,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -84,8 +86,34 @@ class RefreshingByTimeTest {
         scenario.clock().advance(MILLISECOND);
         assertThatThrownBy(() -> runWithAFailingStore(executor)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> runWithAFailingStore(executor)).isInstanceOf(IllegalStateException.class);
-        assertThat(scenario.takeLog()).isEmpty();
+        assertThat(scenario.takeLog()).containsExactly(
+                "staleVersionDropped " + Scenario.SECRET + " " + IllegalStateException.class.getName());
         assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void logsAnOutageWithoutWhatTheStoreSays(boolean rotationAware) throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware,
+                scenario.serviceBuilder().lifecycleListener(new SecretLifecycleListener() { }));
+        List<LogRecord> logged = new ArrayList<>();
+
+        try (LifecycleLog ignored = new LifecycleLog(logged::add)) {
+            scenario.clock().advance(INTERVAL);
+            runWithAFailingStore(executor);
+            scenario.clock().advance(Duration.ofMinutes(1));
+            runWithAFailingStore(executor);
+            scenario.clock().advance(Duration.ofHours(1));
+            assertThatThrownBy(() -> runWithAFailingStore(executor)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> runWithAFailingStore(executor)).isInstanceOf(IllegalStateException.class);
+        }
+
+        assertThat(logged).extracting(LogRecord::getLevel).containsExactly(Level.WARNING, Level.WARNING, Level.SEVERE);
+        assertThat(logged).allSatisfy(entry -> {
+            assertThat(entry.getMessage()).contains(Scenario.SECRET);
+            assertThat(entry.getThrown()).isInstanceOf(RedactedException.class);
+            assertThat(entry.getThrown().toString()).doesNotContain("throttled");
+        });
     }
 
     @ParameterizedTest

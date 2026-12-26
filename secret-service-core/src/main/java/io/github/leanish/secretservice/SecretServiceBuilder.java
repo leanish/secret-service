@@ -87,6 +87,9 @@ public final class SecretServiceBuilder {
      * How long after the refresh interval a version can still be used while refreshing it fails, whatever the failure. One
      * hour by default. After that, runs fail until the store answers. Zero turns it off: no version is used after its
      * interval. It has no effect without a refresh interval.
+     *
+     * <p>Each failed refresh is logged and reported, see {@link SecretLifecycleListener#onTimedRefreshFailure}, and so is
+     * the moment the version gets too old, see {@link SecretLifecycleListener#onStaleVersionDropped}.
      */
     public SecretServiceBuilder staleIfError(Duration limit) {
         this.staleIfError = Objects.requireNonNull(limit, "limit");

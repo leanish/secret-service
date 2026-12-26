@@ -33,7 +33,7 @@ public interface SecretExecutorBuilder<T> {
      * <p>That read happens {@linkplain SecretServiceBuilder#refreshAhead a little earlier} by default. If it fails, the
      * executor reports {@link SecretLifecycleListener#onTimedRefreshFailure}, tries again after a tenth of the interval, a
      * minute at most, and meanwhile keeps its version for as long as {@link SecretServiceBuilder#staleIfError} allows.
-     * After that its runs fail until the store answers.
+     * After that it reports {@link SecretLifecycleListener#onStaleVersionDropped}, and its runs fail until the store answers.
      *
      * @throws IllegalArgumentException when the interval isn't positive
      */

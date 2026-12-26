@@ -73,6 +73,11 @@ public final class RecordingLifecycleListener implements SecretLifecycleListener
         events.add(new Event(EventType.TIMED_REFRESH_FAILURE, secretName, Optional.empty(), Optional.of(failure)));
     }
 
+    @Override
+    public void onStaleVersionDropped(String secretName, RedactedException failure) {
+        events.add(new Event(EventType.STALE_VERSION_DROPPED, secretName, Optional.empty(), Optional.of(failure)));
+    }
+
     private void add(EventType type, SecretVersionInfo version) {
         events.add(new Event(type, version.name(), Optional.of(version), Optional.empty()));
     }
@@ -86,7 +91,8 @@ public final class RecordingLifecycleListener implements SecretLifecycleListener
         CACHED_SUCCESS,
         CACHED_FAILURE,
         UPDATE_LISTENER_FAILURE,
-        TIMED_REFRESH_FAILURE
+        TIMED_REFRESH_FAILURE,
+        STALE_VERSION_DROPPED
     }
 
     /**
@@ -94,7 +100,7 @@ public final class RecordingLifecycleListener implements SecretLifecycleListener
      *
      * @param name the secret's name, or the property's for an inline value
      * @param version present in the four events about a version
-     * @param failure present in the two events about a failure
+     * @param failure present in the three events about a failure
      */
     public record Event(
             EventType type, String name, Optional<SecretVersionInfo> version, Optional<RedactedException> failure) { }

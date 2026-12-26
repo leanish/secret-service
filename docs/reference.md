@@ -156,7 +156,9 @@ With an interval of 10 minutes:
 - **So a value is older than the interval only while the store fails,** never because it is slow or nobody used the executor. For a strict limit, turn `staleIfError` off: a store that is down when the interval passes then stops the runs.
 - **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
 - **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. The others don't wait for it while the old value can be used.
-- **To notice it,** listen to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
+- **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. An alarm on the first one leaves you up to an hour to react.
+- **For practically no limit,** give `staleIfError` a very long duration, such as `Duration.ofDays(3650)`. Then only `timedRefreshFailure` tells you that the store is down.
+- **Without an interval,** nothing expires: a value is used until an action rejects it, someone refreshes it by hand or the application restarts. The store isn't asked meanwhile, so nothing tells you that it is down or that the value is old.
 - **With `withAutoUpdateOn`,** when a refresh finds a new version, the old one is dropped, and the new one is kept once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
 
 These are known techniques: *refresh-ahead* at a random moment, as in *probabilistic early expiration* (XFetch), against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
@@ -207,7 +209,7 @@ The built-in types' `toString` shows no value. The library's exceptions and even
 Rules for both:
 
 - They run on the thread that uses the executor, so keep them quick. Several threads can call a lifecycle listener at once.
-- An exception from either never reaches the code that runs the action. An update listener's goes to `onUpdateListenerFailure` and a lifecycle listener's is logged, both without the message.
+- An exception from either never reaches the code that runs the action. An update listener's goes to `onUpdateListenerFailure` and a lifecycle listener's is logged, both without the message. The library logs with `System.Logger`, under `io.github.leanish.secretservice.SecretLifecycleListener`.
 - Neither can use the executor that is calling it. Two update listeners must not use each other's executor, which can deadlock.
 
 ## Tokens for other services

@@ -143,6 +143,11 @@ final class Scenario implements SecretLifecycleListener {
         log.add("timedRefreshFailure " + secretName + " " + failure.getMessage());
     }
 
+    @Override
+    public void onStaleVersionDropped(String secretName, RedactedException failure) {
+        log.add("staleVersionDropped " + secretName + " " + failure.getMessage());
+    }
+
     private static String label(SecretVersionInfo version) {
         return "v" + Duration.between(BEFORE_THE_FIRST_VERSION, version.createdAt()).toSeconds();
     }

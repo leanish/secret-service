@@ -131,7 +131,9 @@ final class SecretCache<T> {
         } catch (Exception e) {
             timer.postpone();
             if (!timer.isUsable()) {
-                changeFrom(start, this::clear);
+                if (changeFrom(start, this::clear)) {
+                    events.staleVersionDropped(source.secretName(), e);
+                }
                 throw e;
             }
             events.timedRefreshFailure(source.secretName(), e);

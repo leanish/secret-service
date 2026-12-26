@@ -90,6 +90,11 @@ public final class CountingLifecycleListener implements SecretLifecycleListener 
         count("timedRefreshFailure", secretName);
     }
 
+    @Override
+    public void onStaleVersionDropped(String secretName, RedactedException failure) {
+        count("staleVersionDropped", secretName);
+    }
+
     private void count(String event, String secretName) {
         sink.increment(event, Map.of("secretName", nameNormalizer.apply(secretName)));
     }

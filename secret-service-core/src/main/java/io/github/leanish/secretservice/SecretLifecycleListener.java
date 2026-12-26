@@ -44,10 +44,19 @@ public interface SecretLifecycleListener {
     default void onUpdateListenerFailure(String secretName, RedactedException failure) { }
 
     /**
-     * A refresh by time failed, and the executor goes on with the version it has. Once that one is too old to use, see
-     * {@link SecretServiceBuilder#staleIfError}, the failure reaches the run and not this method.
+     * A refresh by time failed, and the executor goes on with the version it has. It is reported again for each retry that
+     * fails, and also logged as a warning.
      *
      * @param failure stands in for the original exception
      */
     default void onTimedRefreshFailure(String secretName, RedactedException failure) { }
+
+    /**
+     * A refresh by time failed, and the version the executor had is too old to use, see
+     * {@link SecretServiceBuilder#staleIfError}. Runs fail until the store answers. It is reported once, when the version
+     * is dropped, and also logged as an error.
+     *
+     * @param failure stands in for the original exception, which the run throws
+     */
+    default void onStaleVersionDropped(String secretName, RedactedException failure) { }
 }

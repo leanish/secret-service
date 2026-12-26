@@ -31,11 +31,12 @@ class RecordingLifecycleListenerTest {
         listener.onCachedFailure(version);
         listener.onUpdateListenerFailure("orders", failure);
         listener.onTimedRefreshFailure("orders", failure);
+        listener.onStaleVersionDropped("orders", failure);
 
         assertThat(listener.eventTypes()).containsExactly(EventType.values());
         assertThat(listener.events()).allSatisfy(event -> assertThat(event.name()).isEqualTo("orders"));
         assertThat(listener.events().subList(2, 6)).allSatisfy(event -> assertThat(event.version()).contains(version));
-        assertThat(listener.events().subList(6, 8)).allSatisfy(event -> assertThat(event.failure()).contains(failure));
+        assertThat(listener.events().subList(6, 9)).allSatisfy(event -> assertThat(event.failure()).contains(failure));
 
         listener.clear();
         assertThat(listener.events()).isEmpty();
