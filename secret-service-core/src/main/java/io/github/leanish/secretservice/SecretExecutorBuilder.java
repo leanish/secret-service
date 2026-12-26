@@ -32,8 +32,7 @@ public interface SecretExecutorBuilder<T> {
      *
      * <p>When that refresh fails, an executor without {@link #withAutoUpdateOn} keeps its version, reports
      * {@link SecretLifecycleListener#onTimedRefreshFailure} and tries again after another interval. One with it has
-     * dropped its version by then, so its runs fail until the store answers, and each of them asks the store unless
-     * {@link SecretServiceBuilder#minRefetchInterval} limits that.
+     * dropped its version by then, so its runs fail until the store answers, and each of them asks the store.
      *
      * @throws IllegalArgumentException when the interval isn't positive
      */
