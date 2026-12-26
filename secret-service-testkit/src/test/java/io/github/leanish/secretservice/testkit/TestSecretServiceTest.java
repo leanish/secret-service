@@ -43,13 +43,13 @@ class TestSecretServiceTest {
     @Test
     void givesEachPropertyItsOwnValue() {
         SecretService service = TestSecretService.ofProperties(
-                Map.of("orders", SECRET, "database", Map.of("host", "localhost")));
+                Map.of("orders", SECRET, "database", Map.of("port", 5432)));
 
         SimpleSecret simple = service.executorBuilderFor("orders", SimpleSecret.class).build().run(secret -> secret);
-        Object host = service.executorBuilderFor("database", Map.class).build().run(secret -> secret.get("host"));
+        Object port = service.executorBuilderFor("database", Map.class).build().run(secret -> secret.get("port"));
 
         assertThat(simple).isSameAs(SECRET);
-        assertThat(host).isEqualTo("localhost");
+        assertThat(port).isEqualTo(5432);
         assertThatIllegalStateException()
                 .isThrownBy(() -> service.executorBuilderFor("billing", SimpleSecret.class).build())
                 .withMessageContaining("billing");
