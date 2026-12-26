@@ -40,7 +40,8 @@ final class RefreshTimer {
     }
 
     /**
-     * The same version, to be read again a little later.
+     * The same version, to be read again a little later. If the clock went back to before it was read, its age counts from
+     * now, so that it can't be used for as long as the clock went back.
      *
      * @param failing whether it is because the store failed, which allows using it past the interval
      */
@@ -51,15 +52,20 @@ final class RefreshTimer {
         }
         Duration tenth = interval.dividedBy(10);
         Duration pause = tenth.compareTo(LONGEST_WAIT_BEFORE_A_RETRY) < 0 ? tenth : LONGEST_WAIT_BEFORE_A_RETRY;
-        return new Schedule(current.readAt(), clock.instant(), pause, failing);
+        Instant now = clock.instant();
+        Instant readAt = now.isBefore(current.readAt()) ? now : current.readAt();
+        return new Schedule(readAt, now, pause, failing);
     }
 
+    /** Whether to read the version again. When the clock goes back it's due at once: catching up could take hours. */
     boolean isDue(Schedule schedule) {
         if (policy.interval() == null) {
             return false;
         }
         Instant now = clock.instant();
-        return hasPassed(schedule.waitingSince(), schedule.pause(), now) || !isUsable(schedule, now);
+        return now.isBefore(schedule.waitingSince())
+                || hasPassed(schedule.waitingSince(), schedule.pause(), now)
+                || !isUsable(schedule, now);
     }
 
     /** Whether the version can be used without waiting for a refresh: it's in time, or the last refresh failed recently. */
@@ -96,7 +102,7 @@ final class RefreshTimer {
     /**
      * When to read one version again.
      *
-     * @param readAt when the store gave it
+     * @param readAt when the store gave it, or when the next read was put off with the clock before that
      * @param waitingSince when it was read or, after a refresh that didn't replace it, when that happened
      * @param pause how long after that a refresh is due
      * @param failing whether the last refresh failed

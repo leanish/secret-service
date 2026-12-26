@@ -93,6 +93,39 @@ class RefreshingByTimeTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void readsAgainAtOnceWhenTheClockGoesBackAndCountsFromThere(boolean rotationAware) throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware, scenario.serviceBuilder().refreshAhead(false));
+        scenario.rotate();
+
+        scenario.clock().advance(Duration.ofHours(-2));
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL.minus(MILLISECOND));
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
+        assertThat(scenario.currentFetches()).isEqualTo(2);
+
+        scenario.clock().advance(MILLISECOND);
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v3");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void usesTheVersionForAnHourAfterTheClockGoesBackWhileTheStoreFails(boolean rotationAware) throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware, scenario.serviceBuilder());
+
+        scenario.clock().advance(Duration.ofHours(-2));
+        assertThat(runWithAFailingStore(executor)).isEqualTo("v1");
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+        assertThat(scenario.currentFetches()).isEqualTo(2);
+
+        scenario.clock().advance(Duration.ofHours(1).minus(MILLISECOND));
+        assertThat(runWithAFailingStore(executor)).isEqualTo("v1");
+        scenario.clock().advance(MILLISECOND);
+        assertThatThrownBy(() -> runWithAFailingStore(executor)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void logsAnOutageWithoutWhatTheStoreSays(boolean rotationAware) throws Exception {
         SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware,
                 scenario.serviceBuilder().lifecycleListener(new SecretLifecycleListener() { }));
