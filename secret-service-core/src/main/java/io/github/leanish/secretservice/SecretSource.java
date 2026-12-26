@@ -16,15 +16,13 @@ final class SecretSource<T> {
     private final String secretName;
     private final StoreFetcher fetcher;
     private final SecretParser<T> parser;
-    private final RefreshTimer timer;
     private final LifecycleEvents events;
 
     SecretSource(
-            String secretName, StoreFetcher fetcher, SecretParser<T> parser, RefreshTimer timer, LifecycleEvents events) {
+            String secretName, StoreFetcher fetcher, SecretParser<T> parser, LifecycleEvents events) {
         this.secretName = secretName;
         this.fetcher = fetcher;
         this.parser = parser;
-        this.timer = timer;
         this.events = events;
     }
 
@@ -33,22 +31,20 @@ final class SecretSource<T> {
     }
 
     SecretVersion<T> current() {
-        Answer answer = fetcher.fetch(secretName, Stage.CURRENT);
-        SecretVersion<T> version = answer.secret()
-                .map(this::parse)
-                .orElseThrow(() -> new UnknownSecretException(secretName));
-        timer.restart(answer);
+        SecretVersion<T> version = read(Stage.CURRENT).orElseThrow(() -> new UnknownSecretException(secretName));
         events.latestRetrieved(secretName);
         return version;
     }
 
     Optional<SecretVersion<T>> previous() {
-        Optional<SecretVersion<T>> version = fetcher.fetch(secretName, Stage.PREVIOUS).secret().map(this::parse);
+        Optional<SecretVersion<T>> version = read(Stage.PREVIOUS);
         version.ifPresent(present -> events.previousRetrieved(secretName));
         return version;
     }
 
-    private SecretVersion<T> parse(StoredSecret stored) {
-        return new SecretVersion<>(secretName, stored, parser.parse(secretName, stored.payload()));
+    private Optional<SecretVersion<T>> read(Stage stage) {
+        Answer answer = fetcher.fetch(secretName, stage);
+        return answer.secret().map(stored ->
+                new SecretVersion<>(secretName, stored, parser.parse(secretName, stored.payload()), answer.fetchedAt()));
     }
 }

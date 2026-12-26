@@ -10,7 +10,7 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
-/** Gives a test what is logged about failures of the lifecycle listener, until it's closed. */
+/** Gives a test what is logged by the lifecycle events, until it's closed. */
 final class LifecycleLog implements AutoCloseable {
 
     private final Logger logger = Logger.getLogger(SecretLifecycleListener.class.getName());

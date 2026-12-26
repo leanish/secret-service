@@ -6,9 +6,9 @@
 package io.github.leanish.secretservice;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -19,21 +19,24 @@ final class DefaultSecretService implements SecretService {
     private final Function<String, @Nullable String> propertySource;
     private final Optional<ExternalSecrets> externalSecrets;
     private final SecretLifecycleListener lifecycleListener;
-    private final @Nullable Duration refreshInterval;
+    private final RefreshPolicy refresh;
     private final Clock clock;
+    private final DoubleSupplier random;
     private final ExecutorRegistry registry = new ExecutorRegistry();
 
     DefaultSecretService(
             Function<String, @Nullable String> propertySource,
             Optional<ExternalSecrets> externalSecrets,
             SecretLifecycleListener lifecycleListener,
-            @Nullable Duration refreshInterval,
-            Clock clock) {
+            RefreshPolicy refresh,
+            Clock clock,
+            DoubleSupplier random) {
         this.propertySource = propertySource;
         this.externalSecrets = externalSecrets;
         this.lifecycleListener = lifecycleListener;
-        this.refreshInterval = refreshInterval;
+        this.refresh = refresh;
         this.clock = clock;
+        this.random = random;
     }
 
     @Override
@@ -41,7 +44,7 @@ final class DefaultSecretService implements SecretService {
         Objects.requireNonNull(propertyName, "propertyName");
         SecretParser<T> parser = SecretParser.of(Objects.requireNonNull(secretType, "secretType"));
         return new DefaultSecretExecutorBuilder<>(this,
-                new ExecutorSettings<>(propertyName, parser, null, secret -> { }, refreshInterval));
+                new ExecutorSettings<>(propertyName, parser, null, secret -> { }, refresh));
     }
 
     @Override
@@ -77,8 +80,8 @@ final class DefaultSecretService implements SecretService {
         }
         ExecutorLock lock = new ExecutorLock();
         LifecycleEvents events = new LifecycleEvents(lifecycleListener, lock);
-        RefreshTimer timer = new RefreshTimer(settings.refreshInterval(), clock);
-        SecretSource<T> source = new SecretSource<>(secretName, external.fetcher(), settings.parser(), timer, events);
+        RefreshTimer timer = new RefreshTimer(settings.refresh(), clock, random);
+        SecretSource<T> source = new SecretSource<>(secretName, external.fetcher(), settings.parser(), events);
         UpdateNotifier<T> notifier = new UpdateNotifier<>(secretName, settings.updateListener(), events);
         SecretCache<T> cache = new SecretCache<>(source, timer, notifier, events, lock);
         Class<? extends Exception> trigger = settings.trigger();

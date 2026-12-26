@@ -10,7 +10,6 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Reads secrets from the store for every executor of a service. Fetches of the same secret and stage at the same time
@@ -21,7 +20,6 @@ final class StoreFetcher {
     private final SecretStore store;
     private final Clock clock;
     private final ConcurrentMap<Key, Fetch> fetches = new ConcurrentHashMap<>();
-    private final AtomicLong started = new AtomicLong();
 
     StoreFetcher(SecretStore store, Clock clock) {
         this.store = store;
@@ -34,19 +32,14 @@ final class StoreFetcher {
 
     enum Stage { CURRENT, PREVIOUS }
 
-    /**
-     * What the store said and when it finished saying it.
-     *
-     * @param order grows with each store call for one secret and stage, which the time doesn't when the clock goes back
-     */
-    record Answer(Optional<StoredSecret> secret, Instant fetchedAt, long order) { }
+    /** What the store said and when it finished saying it. */
+    record Answer(Optional<StoredSecret> secret, Instant fetchedAt) { }
 
     private record Key(String secretName, Stage stage) { }
 
     private final class Fetch {
 
         private final Key key;
-        private final long order = started.incrementAndGet();
         private final SharedCall<Answer> answer;
 
         Fetch(Key key) {
@@ -56,7 +49,7 @@ final class StoreFetcher {
 
         private Answer callStore() {
             try {
-                return new Answer(askStore(), clock.instant(), order);
+                return new Answer(askStore(), clock.instant());
             } finally {
                 fetches.remove(key, this);
             }

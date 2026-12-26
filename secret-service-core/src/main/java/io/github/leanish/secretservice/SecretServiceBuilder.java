@@ -9,6 +9,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -20,8 +22,11 @@ public final class SecretServiceBuilder {
     private @Nullable SecretStore store;
     private @Nullable String externalReferencePrefix;
     private SecretLifecycleListener lifecycleListener = new SecretLifecycleListener() { };
-    private @Nullable Duration refreshInterval;
+    private @Nullable Duration refreshInterval = Duration.ofMinutes(5);
+    private boolean refreshAhead = true;
+    private Duration maxAgeIfError = Duration.ofHours(1);
     private Clock clock = Clock.systemUTC();
+    private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
 
     SecretServiceBuilder() { }
 
@@ -56,17 +61,58 @@ public final class SecretServiceBuilder {
     }
 
     /**
-     * Refreshes each executor of a stored secret on its next run once this long has passed since it last read the
-     * current version. Off by default. See {@link SecretExecutorBuilder#withRefreshInterval}.
+     * How long an executor uses a stored secret after reading its current version, before a run reads it again. 5 minutes by
+     * default. {@link #refreshAhead} and {@link #maxAgeIfError} say how strict it is. See
+     * {@link SecretExecutorBuilder#withRefreshInterval}, and {@link #withoutRefreshInterval} to turn it off.
      */
     public SecretServiceBuilder refreshInterval(Duration interval) {
         this.refreshInterval = Objects.requireNonNull(interval, "interval");
         return this;
     }
 
-    /** Times {@link #refreshInterval}. The system's UTC clock by default. */
+    /**
+     * Turns the refresh by time off, except for executors that set their own interval. A version is then used until an action
+     * rejects it or it is refreshed by hand, and nothing tells that the store is down meanwhile.
+     */
+    public SecretServiceBuilder withoutRefreshInterval() {
+        this.refreshInterval = null;
+        return this;
+    }
+
+    /**
+     * Whether to refresh a little before the interval passes, from a random moment on that is much more likely the closer it is
+     * to the end: about 2 % of the interval before it on average, and never more than 10 %. The run that refreshes waits for
+     * the store and the others go on with the version they have, and processes that started together don't all ask the store
+     * at once. On by default. When off, the refresh is due exactly when the interval passes. It has no effect without a
+     * refresh interval.
+     */
+    public SecretServiceBuilder refreshAhead(boolean enabled) {
+        this.refreshAhead = enabled;
+        return this;
+    }
+
+    /**
+     * How long a version can be used after it was last read while refreshing it fails, whatever the failure. One hour by
+     * default. After that, runs fail until the store answers. It only extends the refresh interval: when it isn't longer than
+     * that, and so with zero, no version is used after its interval. It has no effect without a refresh interval.
+     *
+     * <p>Each failed refresh is logged and reported, see {@link SecretLifecycleListener#onTimedRefreshFailure}, and so is
+     * the moment the version gets too old, see {@link SecretLifecycleListener#onStaleVersionDropped}.
+     */
+    public SecretServiceBuilder maxAgeIfError(Duration maxAge) {
+        this.maxAgeIfError = Objects.requireNonNull(maxAge, "maxAge");
+        return this;
+    }
+
+    /** Times {@link #refreshInterval} and {@link #maxAgeIfError}. The system's UTC clock by default. */
     public SecretServiceBuilder clock(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock");
+        return this;
+    }
+
+    /** Chooses the moments of {@link #refreshAhead}, with numbers from 0, included, to 1, excluded. For tests. */
+    SecretServiceBuilder random(DoubleSupplier random) {
+        this.random = random;
         return this;
     }
 
@@ -75,7 +121,7 @@ public final class SecretServiceBuilder {
      *
      * @throws IllegalStateException when the property source is missing, only one of store and prefix is set, or the
      *         prefix isn't valid
-     * @throws IllegalArgumentException when the refresh interval isn't positive
+     * @throws IllegalArgumentException when the refresh interval isn't positive or the maximum age is negative
      */
     public SecretService build() {
         if (propertySource == null) {
@@ -90,7 +136,11 @@ public final class SecretServiceBuilder {
         if (refreshInterval != null) {
             requirePositive(refreshInterval);
         }
-        return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener, refreshInterval, clock);
+        if (maxAgeIfError.isNegative()) {
+            throw new IllegalArgumentException("The maximum age if a refresh fails is negative: " + maxAgeIfError);
+        }
+        return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener,
+                new RefreshPolicy(refreshInterval, refreshAhead, maxAgeIfError), clock, random);
     }
 
     private Optional<ExternalSecrets> externalSecrets() {

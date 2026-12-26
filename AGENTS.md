@@ -17,8 +17,10 @@ The integration tests (tag `integration`, in `secret-service-aws`) need Docker.
   `RedactedException`.
 - `SecretCache` holds an executor's version and refreshes it. `PlainSecretExecutor` and `RotationAwareSecretExecutor` run the
   actions with it, and only the second one knows about rejections.
-- Change what the cache holds only under the executor's lock, and never run an action while holding it.
-  `RotationAwareSecretExecutor` also never reads the store under it.
+- Change what the cache holds only under the executor's lock, and never run an action while holding it. Read the store
+  outside it, so a slow store doesn't stop the runs that have a version. Only `updateLatest()` without rotation recovery
+  reads under it.
+- Taking a version past its interval is only for a store that fails, never for one that is slow.
 - Tests use AssertJ, invented values, and the test kit instead of mocks. Concurrency tests order threads with latches, not
   with sleeps.
 - JSpecify and NullAway handle nullability; check nulls only where callers pass them in.

@@ -60,7 +60,6 @@ SecretService secrets = SecretService.builder()
         .propertySource(System::getenv)
         .store(store)
         .externalReferencePrefix("aws-secret:")
-        .refreshInterval(Duration.ofMinutes(10))
         .build();
 ```
 
@@ -87,7 +86,7 @@ A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set
 
 Except for `RawSecret`, a payload has to be one JSON object without repeated keys, and the values that a built-in type takes have to be strings. The map has all the keys, and the other types ignore those they don't know.
 
-**Your own class** has to be immutable, because concurrent actions share one instance. Check its fields in its constructor, because a missing one may arrive as null, and mask its `toString` with `SecretMask`.
+**Your own class** has to be immutable, because concurrent actions share one instance. Its constructor must not use the executor that is reading it, which would wait for itself. Check its fields in its constructor, because a missing one may arrive as null, and mask its `toString` with `SecretMask`.
 
 ## Recovering from a rotation
 
@@ -135,19 +134,45 @@ In all of these the rejected version of a stored secret is forgotten, and the ne
 
 ## Refreshing
 
-`refreshInterval` on the service, or `withRefreshInterval` on one executor, refreshes a stored secret on the first run after that time since the current version was last read. It is off by default, and there is no background thread. Two calls do it by hand:
+### By time
+
+A run reads a stored secret again when it is 5 minutes old, so a change in the store arrives without a restart. There is no background thread. These settings of the service say when, and all are on by default:
+
+| Setting | Default | What it does | To turn it off |
+| --- | --- | --- | --- |
+| `refreshInterval` | 5 minutes | How long a value is used before a run reads the store again. `withRefreshInterval` sets it for one executor | `withoutRefreshInterval()` |
+| `refreshAhead` | on | Reads again **a little before** the interval passes, from a random moment on, much more likely the closer it is to the end: about 2 % of the interval before it on average, 10 % at most | `refreshAhead(false)` |
+| `maxAgeIfError` | 1 hour | While that read **fails**, goes on with the value until this long after it was last read | `maxAgeIfError(Duration.ZERO)` |
+
+With the defaults:
+
+| Time since the value was read | What a run does |
+| --- | --- |
+| Up to 4 minutes 30 seconds | Uses it |
+| Until minute 5 | From a random moment on, about 6 seconds before minute 5 on average, one run reads the store. The others use the value they have, without waiting |
+| Until minute 60 | Reads the store before going on. Only if that fails, uses the old value, and so do the runs of the next 30 seconds at most, without asking again |
+| Longer | Reads the store. If that fails, `run` throws the failure |
+
+- **So a value is older than the interval only while the store fails,** not because it is slow or nobody used the executor. Once a read has failed, the others don't wait for the next tries either. For a strict limit, turn `maxAgeIfError` off: a store that is down when the interval passes then stops the runs.
+- **With an interval of an hour or more, raise `maxAgeIfError` too.** It counts from the last read, so when it isn't longer than the interval it leaves no margin: runs fail once the interval passes, if the store is still down.
+- **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
+- **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. If the value gets too old before that, the next run tries at once.
+- **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. With the defaults, an alarm on the first one leaves you up to 55 minutes to react: less if no run came just after minute 5, and none if the first one comes after minute 60.
+- **Times follow the service's `clock`:** if it goes back, a value is used for longer.
+- **For practically no limit,** give `maxAgeIfError` a very long duration, such as `Duration.ofDays(3650)`. Then only `timedRefreshFailure` tells you that the store is down.
+- **Without a refresh interval,** nothing expires: a value is used until an action rejects it, someone refreshes it by hand or the application restarts. The store isn't asked meanwhile, so nothing tells you that it is down or that the value is old.
+- **With `withAutoUpdateOn`,** the run that finds a new version tries it, and it is kept once an action succeeds with it. Meanwhile the others use the old one, but only until its interval passes. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
+
+These are known techniques: *refresh-ahead* at a random moment, as in *probabilistic early expiration* (XFetch), against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
+
+### By hand
+
+Two calls do it:
 
 - `executor.updateLatest()`, for one executor.
 - `secrets.updateLatest("prod/database")`, for every executor in use of a stored secret, by its name in the store. It returns how many it called. An operations endpoint that calls it has to be authenticated.
 
-What a refresh does depends on whether the executor recovers from rotations:
-
-| | Without `withAutoUpdateOn` | With `withAutoUpdateOn` |
-| --- | --- | --- |
-| `updateLatest()` | Reads the current version now. If that fails, it throws and keeps the version it has | Drops the version it has, and the next run reads |
-| After the interval | Reads on the next run. If that fails, it carries on with the version it has and tries again after another interval | Drops the version it has on the next run, which reads. If that fails, runs fail until the store answers, and each one asks again |
-
-**A refresh by time that fails without `withAutoUpdateOn`** goes only to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
+Without `withAutoUpdateOn`, they read the current version now; if that fails, they throw, and the executor keeps the version it has. With it, they drop the version, and the next run reads.
 
 **To make a missing or malformed secret fail at startup,** call `updateLatest()` there on an executor without `withAutoUpdateOn`. With it, run an action that checks the secret.
 
@@ -158,7 +183,7 @@ What a refresh does depends on whether the executor recovers from rotations:
 | Exception | What happened |
 | --- | --- |
 | `IllegalStateException` | The service isn't configured right, the property has no value (at `build()`), or a listener used the executor that was calling it |
-| `IllegalArgumentException` | An interval isn't valid, or a reference has no name after the prefix |
+| `IllegalArgumentException` | An interval or limit isn't valid, or a reference has no name after the prefix |
 | `InvalidSecretFormatException`, a subclass of `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
 | `UnknownSecretException` | The store has no current version of the secret |
 | The store's own | The read this run made failed |
@@ -186,7 +211,7 @@ The built-in types' `toString` shows no value. The library's exceptions and even
 Rules for both:
 
 - They run on the thread that uses the executor, so keep them quick. Several threads can call a lifecycle listener at once.
-- An exception from either never reaches the code that runs the action. An update listener's goes to `onUpdateListenerFailure` and a lifecycle listener's is logged, both without the message.
+- An exception from either never reaches the code that runs the action. An update listener's goes to `onUpdateListenerFailure` and a lifecycle listener's is logged, both without the message. The library logs with `System.Logger`, under `io.github.leanish.secretservice.SecretLifecycleListener`.
 - Neither can use the executor that is calling it. Two update listeners must not use each other's executor, which can deadlock.
 
 ## Tokens for other services

@@ -41,12 +41,14 @@ class CountingLifecycleListenerTest {
         listener.onCachedFailure(version);
         listener.onUpdateListenerFailure("key", failure);
         listener.onTimedRefreshFailure("key", failure);
+        listener.onStaleVersionDropped("key", failure);
 
         assertThat(counted).containsExactly(
                 "latestRetrieved{secretName=key}", "previousRetrieved{secretName=key}",
                 "freshlyRetrievedSuccess{secretName=key}", "freshlyRetrievedFailure{secretName=key}",
                 "cachedSuccess{secretName=key}", "cachedFailure{secretName=key}",
-                "updateListenerFailure{secretName=key}", "timedRefreshFailure{secretName=key}");
+                "updateListenerFailure{secretName=key}", "timedRefreshFailure{secretName=key}",
+                "staleVersionDropped{secretName=key}");
     }
 
     @Test

@@ -25,7 +25,7 @@ record DefaultSecretExecutorBuilder<T>(DefaultSecretService service, ExecutorSet
     @Override
     public SecretExecutorBuilder<T> withRefreshInterval(Duration interval) {
         SecretServiceBuilder.requirePositive(interval);
-        return with(settings.withRefreshInterval(interval));
+        return with(settings.withRefresh(settings.refresh().withInterval(interval)));
     }
 
     @Override

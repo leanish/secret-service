@@ -43,7 +43,8 @@ final class Scenario implements SecretLifecycleListener {
                 .store(store)
                 .externalReferencePrefix(PREFIX)
                 .lifecycleListener(this)
-                .clock(clock);
+                .clock(clock)
+                .random(() -> 0.5);
     }
 
     SecretExecutor<SimpleSecret> plain() {
@@ -140,6 +141,11 @@ final class Scenario implements SecretLifecycleListener {
     @Override
     public void onTimedRefreshFailure(String secretName, RedactedException failure) {
         log.add("timedRefreshFailure " + secretName + " " + failure.getMessage());
+    }
+
+    @Override
+    public void onStaleVersionDropped(String secretName, RedactedException failure) {
+        log.add("staleVersionDropped " + secretName + " " + failure.getMessage());
     }
 
     private static String label(SecretVersionInfo version) {

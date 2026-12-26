@@ -8,7 +8,10 @@ package io.github.leanish.secretservice;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 
-/** Reports what one executor does to the service's lifecycle listener, whose exceptions are logged and go no further. */
+/**
+ * Reports what one executor does to the service's lifecycle listener, whose exceptions are logged and go no further. A
+ * refresh by time that fails is logged too, so an outage of the store shows also when nothing listens.
+ */
 final class LifecycleEvents {
 
     private static final Logger LOGGER = System.getLogger(SecretLifecycleListener.class.getName());
@@ -50,7 +53,17 @@ final class LifecycleEvents {
     }
 
     void timedRefreshFailure(String secretName, Exception failure) {
-        report(() -> listener.onTimedRefreshFailure(secretName, RedactedException.of(failure)));
+        RedactedException redacted = RedactedException.of(failure);
+        report(() -> log(Level.WARNING,
+                "Refreshing the secret " + secretName + " failed. The version in memory is still used", redacted));
+        report(() -> listener.onTimedRefreshFailure(secretName, redacted));
+    }
+
+    void staleVersionDropped(String secretName, Exception failure) {
+        RedactedException redacted = RedactedException.of(failure);
+        report(() -> log(Level.ERROR, "Refreshing the secret " + secretName
+                + " failed, and the version in memory is too old to use. Runs fail until the store answers", redacted));
+        report(() -> listener.onStaleVersionDropped(secretName, redacted));
     }
 
     /** Logging a failure is part of the report: a log handler that used the executor could wait for itself as well. */
@@ -59,15 +72,15 @@ final class LifecycleEvents {
             try {
                 event.run();
             } catch (Exception e) {
-                warn(RedactedException.of(e));
+                // The listener got no secret, but its exception may come from code that has one.
+                log(Level.WARNING, "The secret lifecycle listener failed", RedactedException.of(e));
             }
         });
     }
 
-    /** The listener got no secret, but its exception may come from code that has one. */
-    private static void warn(RedactedException failure) {
+    private static void log(Level level, String message, RedactedException failure) {
         try {
-            LOGGER.log(Level.WARNING, "The secret lifecycle listener failed", failure);
+            LOGGER.log(level, message, failure);
         } catch (Exception e) {
             // A logging backend that fails must not affect the executor either, and there is nobody left to tell.
         }
