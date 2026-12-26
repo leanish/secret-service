@@ -157,7 +157,7 @@ With an interval of 10 minutes:
 - **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
 - **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. The others don't wait for it while the old value can be used.
 - **To notice it,** listen to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
-- **With `withAutoUpdateOn`,** a new version replaces the old one only once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
+- **With `withAutoUpdateOn`,** when a refresh finds a new version, the old one is dropped, and the new one is kept once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
 
 These are known techniques: *refresh-ahead* at a random moment, as in *probabilistic early expiration* (XFetch), against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
 
