@@ -6,7 +6,6 @@
 package io.github.leanish.secretservice;
 
 import java.time.Clock;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
@@ -41,24 +40,16 @@ final class DefaultSecretService implements SecretService {
     }
 
     @Override
-    public SecretExecutorBuilder<Map<String, String>> executorBuilderFor(String propertyName) {
-        return builder(propertyName, SecretParser.ofStringMap());
-    }
-
-    @Override
     public <T> SecretExecutorBuilder<T> executorBuilderFor(String propertyName, Class<T> secretType) {
-        return builder(propertyName, SecretParser.of(Objects.requireNonNull(secretType, "secretType")));
+        Objects.requireNonNull(propertyName, "propertyName");
+        SecretParser<T> parser = SecretParser.of(Objects.requireNonNull(secretType, "secretType"));
+        return new DefaultSecretExecutorBuilder<>(this,
+                new ExecutorSettings<>(propertyName, parser, null, secret -> { }, refresh));
     }
 
     @Override
     public int updateLatest(String secretName) {
         return registry.updateLatest(Objects.requireNonNull(secretName, "secretName"));
-    }
-
-    private <T> SecretExecutorBuilder<T> builder(String propertyName, SecretParser<T> parser) {
-        return new DefaultSecretExecutorBuilder<>(this,
-                new ExecutorSettings<>(Objects.requireNonNull(propertyName, "propertyName"), parser, null, secret -> { },
-                        refresh));
     }
 
     <T> SecretExecutor<T> build(ExecutorSettings<T> settings) {
