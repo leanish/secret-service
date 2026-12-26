@@ -151,7 +151,7 @@ What a refresh does depends on whether the executor recovers from rotations:
 
 **To make a missing or malformed secret fail at startup,** call `updateLatest()` there on an executor without `withAutoUpdateOn`. With it, run an action that checks the secret.
 
-**To limit calls to the store,** within a service, reads of the same secret and stage (current or previous) at the same time share one call.
+**To limit calls to the store,** within a service, reads of the same secret and stage (current or previous) at the same time share one call. So a refresh by hand can join a read that started just before a rotation and get the older version; the next one asks again. Interrupting a thread that waits for a shared call doesn't end its wait.
 
 ## Errors
 

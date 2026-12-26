@@ -155,6 +155,8 @@ class StoreFetcherTest {
         assertThat(failures.subList(1, failures.size())).doesNotHaveDuplicates().allSatisfy(failure -> assertThat(failure)
                 .isInstanceOf(SecretStoreException.class)
                 .cause().isInstanceOf(RedactedException.class).hasMessage(type.getName()).hasNoCause());
+        assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isSameAs(original);
+        assertThat(calls).hasValue(2);
     }
 
     @Test
