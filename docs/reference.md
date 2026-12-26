@@ -135,19 +135,40 @@ In all of these the rejected version of a stored secret is forgotten, and the ne
 
 ## Refreshing
 
-`refreshInterval` on the service, or `withRefreshInterval` on one executor, refreshes a stored secret on the first run after that time since the current version was last read. It is off by default, and there is no background thread. Two calls do it by hand:
+### By time
+
+`refreshInterval` on the service, or `withRefreshInterval` on one executor, is how long a stored secret is used before a run reads its current version again. It is off by default, and there is no background thread. Once it is set, two settings of the service, both on by default, say how strict it is:
+
+| Setting | What it does | To turn it off |
+| --- | --- | --- |
+| `refreshAhead` | Reads again **a little before** the interval passes, at a random moment in its last tenth | `refreshAhead(false)` |
+| `staleIfError` | While that read **fails**, goes on with the value for up to 1 hour **after** the interval | `staleIfError(Duration.ZERO)`, or another duration to change the limit |
+
+With an interval of 10 minutes:
+
+| Time since the value was read | What a run does |
+| --- | --- |
+| Up to 9 minutes | Uses it |
+| 9 to 10 minutes | From a random moment on, one run reads the store. The others use the value they have, without waiting |
+| 10 minutes to 1 hour 10 minutes | Reads the store before going on. Only if that fails, uses the old value |
+| Longer | Reads the store. If that fails, `run` throws the failure |
+
+- **So a value is older than the interval only while the store fails,** never because it is slow or nobody used the executor. For a strict limit, turn `staleIfError` off: a store that is down when the interval passes then stops the runs.
+- **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
+- **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. The others don't wait for it while the old value can be used.
+- **To notice it,** listen to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
+- **With `withAutoUpdateOn`,** a new version replaces the old one only once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
+
+These are known techniques: *refresh-ahead* with *jitter*, against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
+
+### By hand
+
+Two calls do it:
 
 - `executor.updateLatest()`, for one executor.
 - `secrets.updateLatest("prod/database")`, for every executor in use of a stored secret, by its name in the store. It returns how many it called. An operations endpoint that calls it has to be authenticated.
 
-What a refresh does depends on whether the executor recovers from rotations:
-
-| | Without `withAutoUpdateOn` | With `withAutoUpdateOn` |
-| --- | --- | --- |
-| `updateLatest()` | Reads the current version now. If that fails, it throws and keeps the version it has | Drops the version it has, and the next run reads |
-| After the interval | Reads on the next run. If that fails, it carries on with the version it has and tries again after another interval | Drops the version it has on the next run, which reads. If that fails, runs fail until the store answers, and each one asks again |
-
-**A refresh by time that fails without `withAutoUpdateOn`** goes only to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
+Without `withAutoUpdateOn`, they read the current version now; if that fails, they throw, and the executor keeps the version it has. With it, they drop the version, and the next run reads.
 
 **To make a missing or malformed secret fail at startup,** call `updateLatest()` there on an executor without `withAutoUpdateOn`. With it, run an action that checks the secret.
 
@@ -158,7 +179,7 @@ What a refresh does depends on whether the executor recovers from rotations:
 | Exception | What happened |
 | --- | --- |
 | `IllegalStateException` | The service isn't configured right, the property has no value (at `build()`), or a listener used the executor that was calling it |
-| `IllegalArgumentException` | An interval isn't valid, or a reference has no name after the prefix |
+| `IllegalArgumentException` | An interval or limit isn't valid, or a reference has no name after the prefix |
 | `InvalidSecretFormatException`, a subclass of `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
 | `UnknownSecretException` | The store has no current version of the secret |
 | The store's own | The read this run made failed |

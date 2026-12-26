@@ -27,13 +27,13 @@ public interface SecretExecutorBuilder<T> {
     SecretExecutorBuilder<T> withUpdateListener(SecretUpdateListener<? super T> listener);
 
     /**
-     * Refreshes the executor, as {@link SecretExecutor#updateLatest()} does, on its first run after this long since it
-     * last read the current version from the store. Overrides the service's interval. No thread runs in the background.
+     * How long the executor uses a version after reading the current one from the store. Then a run reads it again; no
+     * thread runs in the background. Overrides the service's interval.
      *
-     * <p>When that refresh fails, an executor without {@link #withAutoUpdateOn} keeps its version, reports
-     * {@link SecretLifecycleListener#onTimedRefreshFailure} and tries again after another interval. One with it has
-     * dropped its version by then, so its runs fail until the store answers, and each of them asks the store unless
-     * {@link SecretServiceBuilder#minRefetchInterval} limits that.
+     * <p>That read happens {@linkplain SecretServiceBuilder#refreshAhead a little earlier} by default. If it fails, the
+     * executor reports {@link SecretLifecycleListener#onTimedRefreshFailure}, tries again after a tenth of the interval, a
+     * minute at most, and meanwhile keeps its version for as long as {@link SecretServiceBuilder#staleIfError} allows.
+     * After that its runs fail until the store answers.
      *
      * @throws IllegalArgumentException when the interval isn't positive
      */

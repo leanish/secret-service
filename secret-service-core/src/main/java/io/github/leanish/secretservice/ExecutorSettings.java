@@ -5,8 +5,6 @@
  */
 package io.github.leanish.secretservice;
 
-import java.time.Duration;
-
 import org.jspecify.annotations.Nullable;
 
 import lombok.With;
@@ -18,4 +16,4 @@ record ExecutorSettings<T>(
         SecretParser<T> parser,
         @Nullable Class<? extends Exception> trigger,
         SecretUpdateListener<? super T> updateListener,
-        @Nullable Duration refreshInterval) { }
+        RefreshPolicy refresh) { }

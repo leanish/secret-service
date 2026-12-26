@@ -44,8 +44,8 @@ public interface SecretLifecycleListener {
     default void onUpdateListenerFailure(String secretName, RedactedException failure) { }
 
     /**
-     * A refresh due by time failed, in an executor that keeps its version then. One that recovers from rotations drops its
-     * version first, so there the failure reaches the run and not this method.
+     * A refresh by time failed, and the executor goes on with the version it has. Once that one is too old to use, see
+     * {@link SecretServiceBuilder#staleIfError}, the failure reaches the run and not this method.
      *
      * @param failure stands in for the original exception
      */

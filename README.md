@@ -18,6 +18,8 @@ Response response = apiKey.run(key -> client.call(key.getSecret(), request));
 - **Rotation without a restart.** Name the exception that means "rejected". The retry normally uses the store's current
   version or, if that one just failed, the previous one.
 - **Same code on your laptop and in production.** A property holds the secret itself, or a reference to a stored one.
+- **Keeps going when the store is down.** With a refresh interval, a value that is due is still used while the store fails,
+  for up to an hour. [You can change that or turn it off](docs/reference.md#by-time).
 - **Few calls to the store.** The working version stays in memory, and simultaneous reads of the same secret share one call.
 - **Harder to leak.** The built-in types hide their value in `toString`, and the library's own exceptions and events never
   carry a value.

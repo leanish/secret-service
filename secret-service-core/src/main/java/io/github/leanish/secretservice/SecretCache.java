@@ -6,6 +6,8 @@
 package io.github.leanish.secretservice;
 
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 
 /**
  * Holds the version of a secret that an executor works with, and changes it when it's refreshed. It knows nothing about
@@ -21,7 +23,9 @@ final class SecretCache<T> {
     private final UpdateNotifier<T> notifier;
     private final LifecycleEvents events;
     private final ExecutorLock lock;
-    private volatile Slot<T> slot = new Slot<>(Optional.empty());
+    /** Held by the run that refreshes by time, while it reads the store. Taken before the executor's lock, never after. */
+    private final ReentrantLock refreshing = new ReentrantLock();
+    private volatile Slot<T> slot;
 
     SecretCache(
             SecretSource<T> source,
@@ -34,6 +38,7 @@ final class SecretCache<T> {
         this.notifier = notifier;
         this.events = events;
         this.lock = lock;
+        this.slot = newSlot(Optional.empty());
     }
 
     /** What it holds now, which may be nothing. It never reads the store. */
@@ -41,22 +46,49 @@ final class SecretCache<T> {
         return slot;
     }
 
-    /** The held version, after reading it if there is none or a refresh is due. If a due refresh fails, it keeps the old one. */
+    /** The held version, after reading it if there is none or a refresh is due. */
     SecretVersion<T> get() {
-        if (slot.isEmpty()) {
-            return lock.locked(() -> slot.version().map(this::use).orElseGet(this::refresh));
+        refreshIfDue(this::hold);
+        Slot<T> start = slot;
+        return start.version().map(this::use).orElseGet(() -> readFrom(start));
+    }
+
+    /**
+     * When a refresh is due, reads the current version. One run at a time does it, and the others wait for it only if the
+     * held version can't be used any more.
+     *
+     * <p>If the read fails, it keeps the held version while that one can be used, and otherwise drops it and throws.
+     *
+     * @param replace what to do, under the lock, with a version that isn't the held one
+     * @return that version, if this call found one and nobody changed the cache meanwhile
+     */
+    Optional<SecretVersion<T>> refreshIfDue(Consumer<SecretVersion<T>> replace) {
+        if (slot.isEmpty() || !timer.isDue()) {
+            return Optional.empty();
         }
-        if (timer.isDue()) {
-            lock.locked(this::refreshIfDue);
+        if (!timer.isUsable()) {
+            refreshing.lock();
+        } else if (!refreshing.tryLock()) {
+            return Optional.empty();
         }
-        return use(slot.version().orElseThrow());
+        try {
+            // Another run may have refreshed it before this one got here.
+            Slot<T> start = slot;
+            return start.isEmpty() || !timer.isDue()
+                    ? Optional.empty()
+                    : currentUnlessItFails(start)
+                            .filter(current -> !start.holds(current))
+                            .filter(current -> changeFrom(start, () -> replace.accept(current)));
+        } finally {
+            refreshing.unlock();
+        }
     }
 
     /** Reads the current version and holds it from now on, unless it is the one already held. */
     SecretVersion<T> refresh() {
         return lock.locked(() -> {
             SecretVersion<T> current = source.current();
-            if (slot.version().filter(current::isSameAs).isPresent()) {
+            if (slot.holds(current)) {
                 return use(current);
             }
             hold(current);
@@ -67,7 +99,7 @@ final class SecretCache<T> {
     void hold(SecretVersion<T> version) {
         lock.locked(() -> {
             events.freshSuccess(version);
-            slot = new Slot<>(Optional.of(version));
+            slot = newSlot(Optional.of(version));
             notifier.notifyIfNew(version);
         });
     }
@@ -75,34 +107,51 @@ final class SecretCache<T> {
     /** Leaves a new empty slot, also when it was empty already. */
     Slot<T> clear() {
         return lock.locked(() -> {
-            Slot<T> empty = new Slot<>(Optional.empty());
+            Slot<T> empty = newSlot(Optional.empty());
             slot = empty;
             return empty;
         });
     }
 
-    /** Drops the held version, if any, when a refresh is due. */
-    void clearIfDue() {
-        if (timer.isDue()) {
-            lock.locked(() -> {
-                if (!slot.isEmpty() && timer.isDue()) {
-                    clear();
-                }
-            });
+    /** Runs that find the same empty slot share one read, without the lock, so none waits for another one's failure first. */
+    private SecretVersion<T> readFrom(Slot<T> empty) {
+        SecretVersion<T> current;
+        try {
+            current = empty.firstRead.get();
+        } catch (Exception e) {
+            changeFrom(empty, this::clear);
+            throw e;
+        }
+        return changeFrom(empty, () -> hold(current)) ? current : use(slot.version().orElse(current));
+    }
+
+    private Optional<SecretVersion<T>> currentUnlessItFails(Slot<T> start) {
+        try {
+            return Optional.of(source.current());
+        } catch (Exception e) {
+            timer.postpone();
+            if (!timer.isUsable()) {
+                changeFrom(start, this::clear);
+                throw e;
+            }
+            events.timedRefreshFailure(source.secretName(), e);
+            return Optional.empty();
         }
     }
 
-    /** Checks again that the refresh is due: another thread may have done it while this one waited for the lock. */
-    private void refreshIfDue() {
-        if (!timer.isDue()) {
-            return;
-        }
-        try {
-            refresh();
-        } catch (Exception e) {
-            timer.postpone();
-            events.timedRefreshFailure(source.secretName(), e);
-        }
+    /** Makes the change if the cache still has this slot, and says whether it did. */
+    private boolean changeFrom(Slot<T> start, Runnable change) {
+        return lock.locked(() -> {
+            boolean unchanged = slot == start;
+            if (unchanged) {
+                change.run();
+            }
+            return unchanged;
+        });
+    }
+
+    private Slot<T> newSlot(Optional<SecretVersion<T>> version) {
+        return new Slot<>(version, new SharedCall<>(source.secretName(), source::current));
     }
 
     private SecretVersion<T> use(SecretVersion<T> version) {
@@ -114,9 +163,12 @@ final class SecretCache<T> {
     static final class Slot<T> {
 
         private final Optional<SecretVersion<T>> version;
+        /** Only made when the slot is empty and an executor wants what the store has. */
+        private final SharedCall<SecretVersion<T>> firstRead;
 
-        private Slot(Optional<SecretVersion<T>> version) {
+        private Slot(Optional<SecretVersion<T>> version, SharedCall<SecretVersion<T>> firstRead) {
             this.version = version;
+            this.firstRead = firstRead;
         }
 
         Optional<SecretVersion<T>> version() {
@@ -125,6 +177,10 @@ final class SecretCache<T> {
 
         boolean isEmpty() {
             return version.isEmpty();
+        }
+
+        private boolean holds(SecretVersion<T> other) {
+            return version.filter(other::isSameAs).isPresent();
         }
     }
 }
