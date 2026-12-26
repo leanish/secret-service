@@ -5,11 +5,10 @@
  */
 package io.github.leanish.secretservice;
 
-import java.time.Clock;
-import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Supplier;
 
 /**
  * Reads secrets from the store for every executor of a service. Fetches of the same secret and stage at the same time
@@ -18,12 +17,12 @@ import java.util.concurrent.ConcurrentMap;
 final class StoreFetcher {
 
     private final SecretStore store;
-    private final Clock clock;
+    private final Supplier<Moment> now;
     private final ConcurrentMap<Key, Fetch> fetches = new ConcurrentHashMap<>();
 
-    StoreFetcher(SecretStore store, Clock clock) {
+    StoreFetcher(SecretStore store, Supplier<Moment> now) {
         this.store = store;
-        this.clock = clock;
+        this.now = now;
     }
 
     Answer fetch(String secretName, Stage stage) {
@@ -33,7 +32,7 @@ final class StoreFetcher {
     enum Stage { CURRENT, PREVIOUS }
 
     /** What the store said and when it finished saying it. */
-    record Answer(Optional<StoredSecret> secret, Instant fetchedAt) { }
+    record Answer(Optional<StoredSecret> secret, Moment fetchedAt) { }
 
     private record Key(String secretName, Stage stage) { }
 
@@ -49,7 +48,7 @@ final class StoreFetcher {
 
         private Answer callStore() {
             try {
-                return new Answer(askStore(), clock.instant());
+                return new Answer(askStore(), now.get());
             } finally {
                 fetches.remove(key, this);
             }

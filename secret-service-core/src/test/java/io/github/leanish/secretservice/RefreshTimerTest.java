@@ -20,7 +20,7 @@ class RefreshTimerTest {
     private static final Duration MILLISECOND = Duration.ofMillis(1);
 
     private final TestClock clock = new TestClock();
-    private Schedule schedule = new Schedule(clock.instant(), clock.instant(), Duration.ZERO, false);
+    private Schedule schedule = new Schedule(clock.moment(), clock.moment(), Duration.ZERO, false);
 
     @ParameterizedTest
     @CsvSource({"0, PT10M", "0.5, PT9M51.6828S", "0.9, PT9M32.3694S", "0.99, PT9M4.7382S", "0.999, PT9M"})
@@ -100,31 +100,15 @@ class RefreshTimerTest {
         assertThat(timer.isUsable(schedule)).isFalse();
     }
 
-    @ParameterizedTest
-    @CsvSource({"PT10M", "PT2562047788015215H30M7S"})
-    void isDueAtOnceButUsableWhenTheClockGoesBack(Duration interval) {
-        RefreshTimer timer = read(new RefreshPolicy(interval, true, Duration.ZERO), 0);
-        assertThat(timer.isDue(schedule)).isFalse();
-
-        clock.advance(MILLISECOND.negated());
-
-        assertThat(timer.isDue(schedule)).isTrue();
-        assertThat(timer.isUsable(schedule)).isTrue();
-    }
-
     @Test
-    void isDueAtOnceWhenTheClockGoesBackToBeforeTheLastFailure() {
-        RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ofHours(1)), 0);
-        clock.advance(Duration.ofMinutes(20));
-        schedule = timer.retryingLater(schedule, true);
+    void isDueWhenTheIntervalPassesEvenIfTheDateGoesBack() {
+        RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ZERO), 0);
 
-        clock.advance(MILLISECOND.negated());
-        assertThat(timer.isDue(schedule)).isTrue();
-        schedule = timer.retryingLater(schedule, true);
-
-        clock.advance(Duration.ofMinutes(40));
-        assertThat(timer.isUsable(schedule)).isTrue();
+        clock.moveDate(Duration.ofHours(-2));
+        clock.advance(Duration.ofMinutes(10).minus(MILLISECOND));
+        assertThat(timer.isDue(schedule)).isFalse();
         clock.advance(MILLISECOND);
+        assertThat(timer.isDue(schedule)).isTrue();
         assertThat(timer.isUsable(schedule)).isFalse();
     }
 
@@ -149,8 +133,8 @@ class RefreshTimerTest {
     }
 
     private RefreshTimer read(RefreshPolicy policy, double random) {
-        RefreshTimer timer = new RefreshTimer(policy, clock, () -> random);
-        schedule = timer.startingAt(clock.instant());
+        RefreshTimer timer = new RefreshTimer(policy, clock::moment, () -> random);
+        schedule = timer.startingAt(clock.moment());
         return timer;
     }
 }
