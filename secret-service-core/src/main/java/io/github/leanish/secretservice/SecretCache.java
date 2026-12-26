@@ -100,7 +100,8 @@ final class SecretCache<T> {
         return lock.locked(() -> {
             SecretVersion<T> current = source.current();
             if (slot.holds(current)) {
-                renew(slot, current);
+                // A new slot, so an older refresh by time that is still going on can't bring its own time back.
+                slot = newSlot(Optional.of(current));
                 return use(current);
             }
             hold(current);
@@ -154,7 +155,7 @@ final class SecretCache<T> {
                 return Optional.empty();
             }
             if (start.holds(current)) {
-                renew(start, current);
+                start.schedule = Optional.of(timer.startingAt(current.readAt()));
                 return Optional.empty();
             }
             return Optional.of(new Found<>(current, accept.apply(current)));
@@ -183,10 +184,6 @@ final class SecretCache<T> {
     }
 
     private enum AfterFailure { KEPT, DROPPED, REPLACED }
-
-    private void renew(Slot<T> held, SecretVersion<T> readAgain) {
-        held.schedule = Optional.of(timer.startingAt(readAgain.readAt()));
-    }
 
     private boolean isDue(Slot<T> held) {
         return held.schedule.filter(timer::isDue).isPresent();
@@ -244,7 +241,7 @@ final class SecretCache<T> {
             return version.isEmpty();
         }
 
-        private boolean holds(SecretVersion<T> other) {
+        boolean holds(SecretVersion<T> other) {
             return version.filter(other::isSameAs).isPresent();
         }
     }

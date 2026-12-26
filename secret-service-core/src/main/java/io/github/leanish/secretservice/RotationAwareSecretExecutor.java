@@ -243,6 +243,9 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
         @Override
         void failedAgain(boolean rejected) {
+            if (rejected && recovery.start.holds(version())) {
+                recovery.rejectStart();
+            }
             recovery.fail();
         }
     }
@@ -251,7 +254,8 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     private final class Recovery {
 
         private final Slot<T> start;
-        private final boolean startRejected;
+        /** Only used under the lock. */
+        private boolean startRejected;
         private final SharedCall<SecretVersion<T>> current;
         private final SharedCall<Optional<SecretVersion<T>>> previous =
                 new SharedCall<>(source.secretName(), source::previous);
@@ -268,6 +272,13 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
             this.start = start;
             this.startRejected = startRejected;
             this.current = new SharedCall<>(source.secretName(), readCurrent);
+        }
+
+        /** Says that the version held at the start doesn't work after all. */
+        void rejectStart() {
+            lock.locked(() -> {
+                startRejected = true;
+            });
         }
 
         /** The current version, unless it is the rejected one; then the previous version, unless that is the same. */

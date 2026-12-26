@@ -86,7 +86,7 @@ A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set
 
 Except for `RawSecret`, a payload has to be one JSON object without repeated keys, and the values that a built-in type takes have to be strings. The map has all the keys, and the other types ignore those they don't know.
 
-**Your own class** has to be immutable, because concurrent actions share one instance. Check its fields in its constructor, because a missing one may arrive as null, and mask its `toString` with `SecretMask`.
+**Your own class** has to be immutable, because concurrent actions share one instance. Its constructor must not use the executor that is reading it, which would wait for itself. Check its fields in its constructor, because a missing one may arrive as null, and mask its `toString` with `SecretMask`.
 
 ## Recovering from a rotation
 
@@ -150,14 +150,14 @@ With the defaults:
 | --- | --- |
 | Up to 4 minutes 30 seconds | Uses it |
 | Until minute 5 | From a random moment on, about 6 seconds before minute 5 on average, one run reads the store. The others use the value they have, without waiting |
-| Until minute 60 | Reads the store before going on. Only if that fails, uses the old value, and so do the runs of the next 30 seconds without asking again |
+| Until minute 60 | Reads the store before going on. Only if that fails, uses the old value, and so do the runs of the next 30 seconds at most, without asking again |
 | Longer | Reads the store. If that fails, `run` throws the failure |
 
 - **So a value is older than the interval only while the store fails,** not because it is slow or nobody used the executor. Once a read has failed, the others don't wait for the next tries either. For a strict limit, turn `maxAgeIfError` off: a store that is down when the interval passes then stops the runs.
 - **With an interval of an hour or more, raise `maxAgeIfError` too.** It counts from the last read, so when it isn't longer than the interval it leaves no margin: runs fail once the interval passes, if the store is still down.
 - **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
 - **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. If the value gets too old before that, the next run tries at once.
-- **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. With the defaults, an alarm on the first one leaves you about 55 minutes to react.
+- **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. With the defaults, an alarm on the first one leaves you up to 55 minutes to react: less if no run came just after minute 5, and none if the first one comes after minute 60.
 - **Times follow the service's `clock`:** if it goes back, a value is used for longer.
 - **For practically no limit,** give `maxAgeIfError` a very long duration, such as `Duration.ofDays(3650)`. Then only `timedRefreshFailure` tells you that the store is down.
 - **Without a refresh interval,** nothing expires: a value is used until an action rejects it, someone refreshes it by hand or the application restarts. The store isn't asked meanwhile, so nothing tells you that it is down or that the value is old.

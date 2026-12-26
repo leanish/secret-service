@@ -222,18 +222,9 @@ class RefreshingByTimeTest {
     void nobodyUsesAnExpiredVersionWhileTheNewOneIsBeingTakenIn(boolean rotationAware) throws Exception {
         CountDownLatch read = new CountDownLatch(1);
         CountDownLatch goOn = new CountDownLatch(1);
-        AtomicInteger reads = new AtomicInteger();
         SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware, scenario.serviceBuilder()
                 .maxAgeIfError(Duration.ZERO)
-                .lifecycleListener(new SecretLifecycleListener() {
-                    @Override
-                    public void onLatestRetrieved(String secretName) {
-                        if (reads.incrementAndGet() == 2) {
-                            read.countDown();
-                            awaitQuietly(goOn);
-                        }
-                    }
-                }));
+                .lifecycleListener(pausingAtTheSecondRead(read, goOn)));
         scenario.rotate();
         scenario.clock().advance(INTERVAL);
         Future<String> refreshing = threads.submit(() -> executor.run(Scenario.rejecting()));
@@ -292,6 +283,39 @@ class RefreshingByTimeTest {
         })).isInstanceOf(Scenario.Rejected.class).hasMessage("v2");
 
         assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+    }
+
+    @Test
+    void dropsTheHeldVersionWhenItIsRejectedAfterANewerOne() throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder());
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL.minus(MILLISECOND));
+
+        assertThatThrownBy(() -> executor.run(Scenario.rejecting("v1", "v2")))
+                .isInstanceOf(Scenario.Rejected.class).hasMessage("v1");
+
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
+    }
+
+    @Test
+    void aRefreshByHandThatFindsTheSameVersionCountsFromItsOwnRead() throws Exception {
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        SecretExecutor<SimpleSecret> executor = holdingV1(false, scenario.serviceBuilder()
+                .refreshAhead(false)
+                .lifecycleListener(pausingAtTheSecondRead(read, goOn)));
+        scenario.clock().advance(INTERVAL);
+        Future<String> refreshing = threads.submit(() -> executor.run(Scenario.rejecting()));
+        read.await();
+        scenario.clock().advance(Duration.ofMinutes(1));
+
+        executor.updateLatest();
+        goOn.countDown();
+        refreshing.get();
+
+        scenario.clock().advance(INTERVAL.minus(MILLISECOND));
+        executor.run(Scenario.rejecting());
+        assertThat(scenario.currentFetches()).isEqualTo(3);
     }
 
     @Test
@@ -405,6 +429,19 @@ class RefreshingByTimeTest {
             Thread.onSpinWait();
         }
         return run;
+    }
+
+    private static SecretLifecycleListener pausingAtTheSecondRead(CountDownLatch read, CountDownLatch goOn) {
+        AtomicInteger reads = new AtomicInteger();
+        return new SecretLifecycleListener() {
+            @Override
+            public void onLatestRetrieved(String secretName) {
+                if (reads.incrementAndGet() == 2) {
+                    read.countDown();
+                    awaitQuietly(goOn);
+                }
+            }
+        };
     }
 
     private static void awaitQuietly(CountDownLatch latch) {
