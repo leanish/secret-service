@@ -7,7 +7,9 @@ package io.github.leanish.secretservice;
 
 import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Consumer;
+import java.util.function.Function;
+
+import io.github.leanish.secretservice.RefreshTimer.Schedule;
 
 /**
  * Holds the version of a secret that an executor works with, and changes it when it's refreshed. It knows nothing about
@@ -57,16 +59,17 @@ final class SecretCache<T> {
      * When a refresh is due, reads the current version. One run at a time does it, and the others wait for it only if the
      * held version can't be used any more.
      *
-     * <p>If the read fails, it keeps the held version while that one can be used, and otherwise drops it and throws.
+     * <p>If the read fails, it keeps the held version while that one can be used, and otherwise drops it and throws. If
+     * something else changed the cache meanwhile, whatever the read ended with is ignored.
      *
-     * @param replace what to do, under the lock, with a version that isn't the held one
-     * @return that version, if this call found one and nobody changed the cache meanwhile
+     * @param accept what to do, under the lock, with a version that isn't the held one. It returns the slot it leaves
+     * @return that version and slot, if this call found one
      */
-    Optional<SecretVersion<T>> refreshIfDue(Consumer<SecretVersion<T>> replace) {
-        if (slot.isEmpty() || !timer.isDue()) {
+    Optional<Found<T>> refreshIfDue(Function<SecretVersion<T>, Slot<T>> accept) {
+        if (!isDue(slot)) {
             return Optional.empty();
         }
-        if (!timer.isUsable()) {
+        if (!isUsable(slot)) {
             refreshing.lock();
         } else if (!refreshing.tryLock()) {
             return Optional.empty();
@@ -74,14 +77,22 @@ final class SecretCache<T> {
         try {
             // Another run may have refreshed it before this one got here.
             Slot<T> start = slot;
-            return start.isEmpty() || !timer.isDue()
-                    ? Optional.empty()
-                    : currentUnlessItFails(start)
-                            .filter(current -> !start.holds(current))
-                            .filter(current -> changeFrom(start, () -> replace.accept(current)));
+            return isDue(start) ? readAgain(start, accept) : Optional.empty();
         } finally {
             refreshing.unlock();
         }
+    }
+
+    /**
+     * Leaves the held version for the other runs while the caller tries a newer one, or drops it if its interval has passed: the
+     * store works, so there is no reason to go on with it.
+     */
+    Slot<T> makeWayForNewer() {
+        return lock.locked(() -> {
+            Slot<T> held = slot;
+            held.schedule = held.schedule.map(schedule -> timer.retryingLater(schedule, false));
+            return isUsable(held) ? held : clear();
+        });
     }
 
     /** Reads the current version and holds it from now on, unless it is the one already held. */
@@ -89,6 +100,7 @@ final class SecretCache<T> {
         return lock.locked(() -> {
             SecretVersion<T> current = source.current();
             if (slot.holds(current)) {
+                renew(slot, current);
                 return use(current);
             }
             hold(current);
@@ -96,11 +108,13 @@ final class SecretCache<T> {
         });
     }
 
-    void hold(SecretVersion<T> version) {
-        lock.locked(() -> {
+    Slot<T> hold(SecretVersion<T> version) {
+        return lock.locked(() -> {
             events.freshSuccess(version);
-            slot = newSlot(Optional.of(version));
+            Slot<T> held = newSlot(Optional.of(version));
+            slot = held;
             notifier.notifyIfNew(version);
+            return held;
         });
     }
 
@@ -125,20 +139,61 @@ final class SecretCache<T> {
         return changeFrom(empty, () -> hold(current)) ? current : use(slot.version().orElse(current));
     }
 
-    private Optional<SecretVersion<T>> currentUnlessItFails(Slot<T> start) {
+    private Optional<Found<T>> readAgain(Slot<T> start, Function<SecretVersion<T>, Slot<T>> accept) {
+        SecretVersion<T> current;
         try {
-            return Optional.of(source.current());
+            current = source.current();
         } catch (Exception e) {
-            timer.postpone();
-            if (!timer.isUsable()) {
-                if (changeFrom(start, this::clear)) {
-                    events.staleVersionDropped(source.secretName(), e);
-                }
+            if (dropsAfterFailure(start, e)) {
                 throw e;
             }
-            events.timedRefreshFailure(source.secretName(), e);
             return Optional.empty();
         }
+        return lock.locked(() -> {
+            if (slot != start) {
+                return Optional.empty();
+            }
+            if (start.holds(current)) {
+                renew(start, current);
+                return Optional.empty();
+            }
+            return Optional.of(new Found<>(current, accept.apply(current)));
+        });
+    }
+
+    /** Decides and reports what a failed refresh means for the version it was for, unless that one was replaced. */
+    private boolean dropsAfterFailure(Slot<T> start, Exception failure) {
+        AfterFailure outcome = lock.locked(() -> {
+            if (slot != start) {
+                return AfterFailure.REPLACED;
+            }
+            start.schedule = start.schedule.map(schedule -> timer.retryingLater(schedule, true));
+            if (isUsable(start)) {
+                return AfterFailure.KEPT;
+            }
+            clear();
+            return AfterFailure.DROPPED;
+        });
+        switch (outcome) {
+            case KEPT -> events.timedRefreshFailure(source.secretName(), failure);
+            case DROPPED -> events.staleVersionDropped(source.secretName(), failure);
+            case REPLACED -> { }
+        }
+        return outcome == AfterFailure.DROPPED;
+    }
+
+    private enum AfterFailure { KEPT, DROPPED, REPLACED }
+
+    private void renew(Slot<T> held, SecretVersion<T> readAgain) {
+        held.schedule = Optional.of(timer.startingAt(readAgain.readAt()));
+    }
+
+    private boolean isDue(Slot<T> held) {
+        return held.schedule.filter(timer::isDue).isPresent();
+    }
+
+    private boolean isUsable(Slot<T> held) {
+        return held.schedule.filter(timer::isUsable).isPresent();
     }
 
     /** Makes the change if the cache still has this slot, and says whether it did. */
@@ -153,7 +208,8 @@ final class SecretCache<T> {
     }
 
     private Slot<T> newSlot(Optional<SecretVersion<T>> version) {
-        return new Slot<>(version, new SharedCall<>(source.secretName(), source::current));
+        return new Slot<>(version, new SharedCall<>(source.secretName(), source::current),
+                version.map(held -> timer.startingAt(held.readAt())));
     }
 
     private SecretVersion<T> use(SecretVersion<T> version) {
@@ -161,16 +217,23 @@ final class SecretCache<T> {
         return version;
     }
 
+    /** A version that a refresh by time read, and the slot it left: only whoever finds that slot may still change the cache. */
+    record Found<T>(SecretVersion<T> version, Slot<T> slot) { }
+
     /** What the cache holds between two changes. Compared by identity, so it isn't a record. */
     static final class Slot<T> {
 
         private final Optional<SecretVersion<T>> version;
-        /** Only made when the slot is empty and an executor wants what the store has. */
+        /** Only called when the slot is empty and an executor wants what the store has. */
         private final SharedCall<SecretVersion<T>> firstRead;
+        /** When to read the version again, empty if there is none. Only changed under the lock. */
+        private volatile Optional<Schedule> schedule;
 
-        private Slot(Optional<SecretVersion<T>> version, SharedCall<SecretVersion<T>> firstRead) {
+        private Slot(
+                Optional<SecretVersion<T>> version, SharedCall<SecretVersion<T>> firstRead, Optional<Schedule> schedule) {
             this.version = version;
             this.firstRead = firstRead;
+            this.schedule = schedule;
         }
 
         Optional<SecretVersion<T>> version() {

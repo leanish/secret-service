@@ -90,7 +90,7 @@ final class DefaultSecretService implements SecretService {
         ExecutorLock lock = new ExecutorLock();
         LifecycleEvents events = new LifecycleEvents(lifecycleListener, lock);
         RefreshTimer timer = new RefreshTimer(settings.refresh(), clock, random);
-        SecretSource<T> source = new SecretSource<>(secretName, external.fetcher(), settings.parser(), timer, events);
+        SecretSource<T> source = new SecretSource<>(secretName, external.fetcher(), settings.parser(), events);
         UpdateNotifier<T> notifier = new UpdateNotifier<>(secretName, settings.updateListener(), events);
         SecretCache<T> cache = new SecretCache<>(source, timer, notifier, events, lock);
         Class<? extends Exception> trigger = settings.trigger();

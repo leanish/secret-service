@@ -10,14 +10,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.function.DoubleSupplier;
 
-import org.jspecify.annotations.Nullable;
-
-import io.github.leanish.secretservice.StoreFetcher.Answer;
-
-/** Says when an executor's refresh by time is due, and until when the version it holds can be used without one. */
+/** Says when a version that was read should be read again, and until when it can be used without that. */
 final class RefreshTimer {
 
-    private static final Duration LONGEST_WAIT_AFTER_A_FAILURE = Duration.ofMinutes(1);
+    private static final Duration LONGEST_WAIT_BEFORE_A_RETRY = Duration.ofMinutes(1);
     private static final double AVERAGE_SHARE_AHEAD = 0.02;
     private static final double LONGEST_SHARE_AHEAD = 0.1;
     private static final int PARTS = 1_000_000;
@@ -25,12 +21,9 @@ final class RefreshTimer {
     private final RefreshPolicy policy;
     private final Clock clock;
     private final DoubleSupplier random;
-    private volatile @Nullable Schedule schedule;
-    /** The order of the answer that restarted this. Only used while holding this object's monitor. */
-    private long lastOrder;
 
     /**
-     * A timer that is never due when the policy has no interval.
+     * A timer whose schedules are never due when the policy has no interval.
      *
      * @param random gives numbers from 0, included, to 1, excluded
      */
@@ -40,49 +33,41 @@ final class RefreshTimer {
         this.random = random;
     }
 
-    /**
-     * Starts waiting from the moment the store gave this answer, unless a newer one already restarted this. Runs that read
-     * at the same time may get here in another order, after spending their time on parsing.
-     */
-    synchronized void restart(Answer current) {
+    /** What to do about a version the store gave at this moment. */
+    Schedule startingAt(Instant readAt) {
         Duration interval = policy.interval();
-        if (interval != null && current.order() > lastOrder) {
-            lastOrder = current.order();
-            Instant readAt = current.fetchedAt();
-            schedule = new Schedule(interval, readAt, readAt, interval.minus(ahead(interval)), false);
+        return new Schedule(readAt, readAt, interval == null ? Duration.ZERO : interval.minus(ahead(interval)), false);
+    }
+
+    /**
+     * The same version, to be read again a little later.
+     *
+     * @param failing whether it is because the store failed, which allows using it past the interval
+     */
+    Schedule retryingLater(Schedule current, boolean failing) {
+        Duration interval = policy.interval();
+        if (interval == null) {
+            return current;
         }
+        Duration tenth = interval.dividedBy(10);
+        Duration pause = tenth.compareTo(LONGEST_WAIT_BEFORE_A_RETRY) < 0 ? tenth : LONGEST_WAIT_BEFORE_A_RETRY;
+        return new Schedule(current.readAt(), clock.instant(), pause, failing);
     }
 
-    /** Waits a little before the next try, after a refresh that was due failed. */
-    synchronized void postpone() {
-        Schedule failed = schedule;
-        Instant now = clock.instant();
-        if (failed != null && isDue(failed, now)) {
-            Duration tenth = failed.interval().dividedBy(10);
-            Duration pause = tenth.compareTo(LONGEST_WAIT_AFTER_A_FAILURE) < 0 ? tenth : LONGEST_WAIT_AFTER_A_FAILURE;
-            schedule = new Schedule(failed.interval(), failed.readAt(), now, pause, true);
-        }
+    boolean isDue(Schedule schedule) {
+        return policy.interval() != null && (hasPassed(schedule.waitingSince(), schedule.pause()) || !isUsable(schedule));
     }
 
-    boolean isDue() {
-        Schedule current = schedule;
-        return current != null && isDue(current, clock.instant());
+    /** Whether the version can be used without waiting for a refresh: it's in time, or the last refresh failed recently. */
+    boolean isUsable(Schedule schedule) {
+        Duration interval = policy.interval();
+        return interval == null
+                || !hasPassed(schedule.readAt(), interval)
+                || (schedule.failing() && !hasPassed(schedule.readAt(), policy.maxAgeIfError()));
     }
 
-    /** Whether the held version can be used without waiting for a refresh: it's in time, or the last refresh failed recently. */
-    boolean isUsable() {
-        Schedule current = schedule;
-        return current == null || isUsable(current, clock.instant());
-    }
-
-    private boolean isDue(Schedule current, Instant now) {
-        return Duration.between(current.waitingSince(), now).compareTo(current.pause()) >= 0 || !isUsable(current, now);
-    }
-
-    private boolean isUsable(Schedule current, Instant now) {
-        Duration age = Duration.between(current.readAt(), now);
-        return age.compareTo(current.interval()) < 0
-                || (current.failing() && age.compareTo(policy.maxAgeIfError()) < 0);
+    private boolean hasPassed(Instant since, Duration time) {
+        return Duration.between(since, clock.instant()).compareTo(time) >= 0;
     }
 
     /**
@@ -101,12 +86,12 @@ final class RefreshTimer {
     }
 
     /**
-     * What to do about one answer of the store.
+     * When to read one version again.
      *
      * @param readAt when the store gave it
-     * @param waitingSince when it was read or, after a failure to refresh it, when that happened
+     * @param waitingSince when it was read or, after a refresh that didn't replace it, when that happened
      * @param pause how long after that a refresh is due
      * @param failing whether the last refresh failed
      */
-    private record Schedule(Duration interval, Instant readAt, Instant waitingSince, Duration pause, boolean failing) { }
+    record Schedule(Instant readAt, Instant waitingSince, Duration pause, boolean failing) { }
 }

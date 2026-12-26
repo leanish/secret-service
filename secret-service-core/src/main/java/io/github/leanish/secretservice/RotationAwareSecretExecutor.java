@@ -77,15 +77,19 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     }
 
     private Attempt firstAttempt() {
-        Optional<SecretVersion<T>> refreshed = cache.refreshIfDue(newer -> cache.clear());
-        Slot<T> start = cache.slot();
-        return start.version().<Attempt>map(version -> new HeldAttempt(version, start))
-                .orElseGet(() -> firstReadFrom(start, refreshed));
+        return cache.refreshIfDue(newer -> cache.makeWayForNewer())
+                .map(found -> firstReadFrom(found.slot(), found::version))
+                .orElseGet(() -> firstAttemptFrom(cache.slot()));
     }
 
-    private Attempt firstReadFrom(Slot<T> start, Optional<SecretVersion<T>> refreshed) {
-        // Not shared with other runs: each one that finds nothing held asks the store, unless its refresh just did.
-        Recovery own = new Recovery(start, () -> refreshed.orElseGet(source::current));
+    private Attempt firstAttemptFrom(Slot<T> start) {
+        return start.version().<Attempt>map(version -> new HeldAttempt(version, start))
+                .orElseGet(() -> firstReadFrom(start, source::current));
+    }
+
+    /** Tries what this reads. Not shared with other runs: each one that finds nothing held asks the store. */
+    private Attempt firstReadFrom(Slot<T> start, Supplier<SecretVersion<T>> readCurrent) {
+        Recovery own = new Recovery(start, readCurrent, false);
         return new FetchedAttempt(own.current.get(), own);
     }
 
@@ -142,7 +146,7 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
     private Recovery startRecovery() {
         Slot<T> held = cache.slot();
-        return new Recovery(held.isEmpty() ? cache.clear() : held, source::current);
+        return new Recovery(held.isEmpty() ? cache.clear() : held, source::current, true);
     }
 
     /** Tries what another run or a refresh put in the cache after the slot a run started from, if anything. */
@@ -247,14 +251,22 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     private final class Recovery {
 
         private final Slot<T> start;
+        private final boolean startRejected;
         private final SharedCall<SecretVersion<T>> current;
         private final SharedCall<Optional<SecretVersion<T>>> previous =
                 new SharedCall<>(source.secretName(), source::previous);
         /** The empty slot this recovery left after a failure. Another run that shares it may still succeed. */
         private Optional<Slot<T>> cleared = Optional.empty();
 
-        Recovery(Slot<T> start, Supplier<SecretVersion<T>> readCurrent) {
+        /**
+         * Starts from this slot.
+         *
+         * @param startRejected whether the version there, if any, was rejected, so it has to go when nothing else works. If not,
+         *        this only tries a newer one, and the one there still serves the other runs
+         */
+        Recovery(Slot<T> start, Supplier<SecretVersion<T>> readCurrent, boolean startRejected) {
             this.start = start;
+            this.startRejected = startRejected;
             this.current = new SharedCall<>(source.secretName(), readCurrent);
         }
 
@@ -282,10 +294,10 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
             });
         }
 
-        /** Drops the version held at the start, and lets later rejections start another recovery. */
+        /** Drops the version held at the start, if it was rejected, and lets later rejections start another recovery. */
         void fail() {
             lock.locked(() -> {
-                if (cache.slot() == start && !start.isEmpty()) {
+                if (startRejected && cache.slot() == start && !start.isEmpty()) {
                     cleared = Optional.of(cache.clear());
                     ongoingRecovery = Optional.empty();
                 } else if (ongoingRecovery.filter(ongoing -> ongoing == this).isPresent()) {

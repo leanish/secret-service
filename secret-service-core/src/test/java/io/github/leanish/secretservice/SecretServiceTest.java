@@ -50,14 +50,13 @@ class SecretServiceTest {
     @Test
     void readsOneSecretAsDifferentTypes() {
         scenario.rotate();
-        SecretService service = scenario.serviceBuilder().minRefetchInterval(Duration.ofMinutes(1)).build();
+        SecretService service = scenario.serviceBuilder().build();
 
         String simple = service.executorBuilderFor("a", SimpleSecret.class).build().run(SimpleSecret::getSecret);
         Map<String, String> map = service.executorBuilderFor("b").build().run(secret -> secret);
 
         assertThat(simple).isEqualTo("v1");
         assertThat(map).containsExactly(Map.entry("secret", "v1"));
-        assertThat(scenario.currentFetches()).isEqualTo(1);
     }
 
     @Test
@@ -158,15 +157,12 @@ class SecretServiceTest {
         @Test
         void refusesIntervalsThatMakeNoSense() {
             SecretServiceBuilder zeroRefresh = scenario.serviceBuilder().refreshInterval(Duration.ZERO);
-            SecretServiceBuilder negativeRefetch = scenario.serviceBuilder()
-                    .minRefetchInterval(Duration.ofMillis(-1));
             SecretServiceBuilder negativeMaxAge = scenario.serviceBuilder().maxAgeIfError(Duration.ofMillis(-1));
             SecretExecutorBuilder<SimpleSecret> executor = scenario.serviceBuilder().build()
                     .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class);
 
             assertThatIllegalArgumentException().isThrownBy(zeroRefresh::build);
             assertThatIllegalArgumentException().isThrownBy(negativeMaxAge::build);
-            assertThatIllegalArgumentException().isThrownBy(negativeRefetch::build);
             assertThatIllegalArgumentException().isThrownBy(() -> executor.withRefreshInterval(Duration.ZERO));
         }
 
@@ -179,17 +175,17 @@ class SecretServiceTest {
                     .propertySource(name -> "stored:key")
                     .store(store)
                     .externalReferencePrefix("stored:")
-                    .refreshInterval(Duration.ofMinutes(10))
                     .clock(clock)
+                    .random(() -> 0.5)
                     .build()
                     .executorBuilderFor("any", SimpleSecret.class)
                     .build();
             executor.run(secret -> secret);
 
-            clock.advance(Duration.ofMinutes(9).minusMillis(1));
+            clock.advance(Duration.ofSeconds(270));
             executor.run(secret -> secret);
             assertThat(store.currentFetches("key")).isEqualTo(1);
-            clock.advance(Duration.ofMinutes(1).plusMillis(1));
+            clock.advance(Duration.ofSeconds(30).minusMillis(1));
             executor.run(secret -> secret);
             assertThat(store.currentFetches("key")).isEqualTo(2);
         }

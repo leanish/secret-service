@@ -203,6 +203,126 @@ class RefreshingByTimeTest {
         assertThat(scenario.currentFetches()).isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theMaximumAgeCanBeChanged(boolean rotationAware) throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware,
+                scenario.serviceBuilder().maxAgeIfError(Duration.ofMinutes(20)));
+        scenario.store().remove(Scenario.SECRET);
+
+        scenario.clock().advance(Duration.ofMinutes(20).minus(MILLISECOND));
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+        scenario.clock().advance(MILLISECOND);
+
+        assertThatThrownBy(() -> executor.run(Scenario.rejecting())).isInstanceOf(UnknownSecretException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nobodyUsesAnExpiredVersionWhileTheNewOneIsBeingTakenIn(boolean rotationAware) throws Exception {
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        AtomicInteger reads = new AtomicInteger();
+        SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware, scenario.serviceBuilder()
+                .maxAgeIfError(Duration.ZERO)
+                .lifecycleListener(new SecretLifecycleListener() {
+                    @Override
+                    public void onLatestRetrieved(String secretName) {
+                        if (reads.incrementAndGet() == 2) {
+                            read.countDown();
+                            awaitQuietly(goOn);
+                        }
+                    }
+                }));
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL);
+        Future<String> refreshing = threads.submit(() -> executor.run(Scenario.rejecting()));
+        read.await();
+
+        Future<String> other = runUntilItWaits(executor);
+
+        goOn.countDown();
+        assertThat(refreshing.get()).isEqualTo("v2");
+        assertThat(other.get()).isEqualTo("v2");
+    }
+
+    @Test
+    void theOthersKeepAWorkingVersionWhileANewerOneIsTried() throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder());
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL.minus(MILLISECOND));
+
+        String triedMeanwhile = executor.run(newer -> {
+            assertThat(newer.getSecret()).isEqualTo("v2");
+            return executor.run(Scenario.rejecting());
+        });
+
+        assertThat(triedMeanwhile).isEqualTo("v1");
+        assertThat(scenario.currentFetches()).isEqualTo(2);
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
+        assertThat(scenario.currentFetches()).isEqualTo(2);
+    }
+
+    @Test
+    void keepsAWorkingVersionWhenTryingANewerOneFails() throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder());
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL.minus(MILLISECOND));
+
+        assertThatThrownBy(() -> executor.run(secret -> {
+            throw new IllegalStateException("a timeout");
+        })).hasMessage("a timeout");
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+
+        scenario.clock().advance(MILLISECOND);
+        assertThat(runWithAFailingStore(executor)).isEqualTo("v1");
+        scenario.clock().advance(Duration.ofMinutes(1));
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
+    }
+
+    @Test
+    void keepsAWorkingVersionWhenANewerOneIsRejectedAndThePreviousCannotBeRead() throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder());
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL.minus(MILLISECOND));
+
+        assertThatThrownBy(() -> executor.run(secret -> {
+            scenario.store().failNext(Scenario.SECRET, new IllegalStateException("throttled"));
+            throw new Scenario.Rejected(secret.getSecret());
+        })).isInstanceOf(Scenario.Rejected.class).hasMessage("v2");
+
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+    }
+
+    @Test
+    void aRefreshByHandWinsOverANewerVersionBeingTried() throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder());
+        scenario.rotate();
+        scenario.clock().advance(INTERVAL);
+
+        executor.run(secret -> {
+            executor.updateLatest();
+            return secret;
+        });
+        executor.run(Scenario.rejecting());
+
+        assertThat(scenario.currentFetches()).isEqualTo(3);
+    }
+
+    @Test
+    void aFailedRefreshSaysNothingAboutAVersionThatIsGone() throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder().store(store));
+        scenario.clock().advance(Duration.ofHours(1));
+        scenario.store().failNext(Scenario.SECRET, new IllegalStateException("throttled"));
+        Future<String> refreshing = refreshSlowly(executor);
+
+        executor.updateLatest();
+        store.answer.countDown();
+
+        assertThat(refreshing.get()).isEqualTo("v1");
+        assertThat(scenario.takeLog()).containsExactly("latestRetrieved", "freshSuccess v1");
+    }
+
     @Test
     void aRefreshByHandWinsOverASlowOneByTime() throws Exception {
         SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder().store(store));
@@ -287,6 +407,14 @@ class RefreshingByTimeTest {
         return run;
     }
 
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private final class SlowStore implements SecretStore {
 
         private final CountDownLatch asked = new CountDownLatch(1);
@@ -300,11 +428,7 @@ class RefreshingByTimeTest {
             calls.incrementAndGet();
             if (slow) {
                 asked.countDown();
-                try {
-                    answer.await();
-                } catch (InterruptedException e) {
-                    throw new IllegalStateException(e);
-                }
+                awaitQuietly(answer);
             }
             if (failure.isPresent()) {
                 throw failure.get();

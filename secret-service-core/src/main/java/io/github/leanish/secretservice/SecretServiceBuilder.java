@@ -25,7 +25,6 @@ public final class SecretServiceBuilder {
     private @Nullable Duration refreshInterval = Duration.ofMinutes(5);
     private boolean refreshAhead = true;
     private Duration maxAgeIfError = Duration.ofHours(1);
-    private Duration minRefetchInterval = Duration.ZERO;
     private Clock clock = Clock.systemUTC();
     private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
 
@@ -81,11 +80,11 @@ public final class SecretServiceBuilder {
     }
 
     /**
-     * Whether to refresh a little before the interval passes, at a random moment that is much more likely the closer it is to the
-     * end: 2 % of the interval before it on average, and never more than 10 %. The run that refreshes waits for the store
-     * and the others go on with the version they have, and processes that started together don't all ask the store at once.
-     * On by default. When off, the refresh is due exactly when the interval passes. It has no effect
-     * without a refresh interval.
+     * Whether to refresh a little before the interval passes, from a random moment on that is much more likely the closer it is
+     * to the end: about 2 % of the interval before it on average, and never more than 10 %. The run that refreshes waits for
+     * the store and the others go on with the version they have, and processes that started together don't all ask the store
+     * at once. On by default. When off, the refresh is due exactly when the interval passes. It has no effect without a
+     * refresh interval.
      */
     public SecretServiceBuilder refreshAhead(boolean enabled) {
         this.refreshAhead = enabled;
@@ -105,19 +104,7 @@ public final class SecretServiceBuilder {
         return this;
     }
 
-    /**
-     * How long the store's last answer for a secret, also a failure or an absence, is reused instead of calling the
-     * store again. Zero by default: only fetches that happen at the same time share an answer.
-     *
-     * <p>With an interval, the last answer of each secret stays in memory until the secret is read again, even if that is
-     * much later. Give it less than the refresh interval: a refresh that gets the same answer again is due again at once.
-     */
-    public SecretServiceBuilder minRefetchInterval(Duration interval) {
-        this.minRefetchInterval = Objects.requireNonNull(interval, "interval");
-        return this;
-    }
-
-    /** Times {@link #refreshInterval} and {@link #minRefetchInterval}. The system's UTC clock by default. */
+    /** Times {@link #refreshInterval} and {@link #maxAgeIfError}. The system's UTC clock by default. */
     public SecretServiceBuilder clock(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock");
         return this;
@@ -134,8 +121,7 @@ public final class SecretServiceBuilder {
      *
      * @throws IllegalStateException when the property source is missing, only one of store and prefix is set, or the
      *         prefix isn't valid
-     * @throws IllegalArgumentException when the refresh interval isn't positive, or the minimum refetch interval or the
-     *         maximum age is negative
+     * @throws IllegalArgumentException when the refresh interval isn't positive or the maximum age is negative
      */
     public SecretService build() {
         if (propertySource == null) {
@@ -150,9 +136,6 @@ public final class SecretServiceBuilder {
         if (refreshInterval != null) {
             requirePositive(refreshInterval);
         }
-        if (minRefetchInterval.isNegative()) {
-            throw new IllegalArgumentException("The minimum refetch interval is negative: " + minRefetchInterval);
-        }
         if (maxAgeIfError.isNegative()) {
             throw new IllegalArgumentException("The maximum age if a refresh fails is negative: " + maxAgeIfError);
         }
@@ -163,8 +146,7 @@ public final class SecretServiceBuilder {
     private Optional<ExternalSecrets> externalSecrets() {
         return store == null || externalReferencePrefix == null
                 ? Optional.empty()
-                : Optional.of(new ExternalSecrets(
-                        externalReferencePrefix, new StoreFetcher(store, minRefetchInterval, clock)));
+                : Optional.of(new ExternalSecrets(externalReferencePrefix, new StoreFetcher(store, clock)));
     }
 
     static void requirePositive(Duration refreshInterval) {

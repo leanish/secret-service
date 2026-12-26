@@ -5,21 +5,30 @@
  */
 package io.github.leanish.secretservice;
 
+import java.time.Instant;
+
 /** One version of a secret, read and parsed for one executor. */
 final class SecretVersion<T> {
 
     private final String name;
     private final StoredSecret stored;
     private final T value;
+    private final Instant readAt;
 
-    SecretVersion(String name, StoredSecret stored, T value) {
+    SecretVersion(String name, StoredSecret stored, T value, Instant readAt) {
         this.name = name;
         this.stored = stored;
         this.value = value;
+        this.readAt = readAt;
     }
 
     T value() {
         return value;
+    }
+
+    /** When the store gave it. */
+    Instant readAt() {
+        return readAt;
     }
 
     String payload() {

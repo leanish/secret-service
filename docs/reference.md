@@ -130,7 +130,7 @@ Three rules for the action:
 | Reading a version failed | The action's exception, with that failure as a suppressed one |
 | The second attempt failed too | The second exception, with the first one suppressed |
 
-In all of these the rejected version of a stored secret is forgotten, and the next run asks for the current one again, unless another run has found one that works. Within `minRefetchInterval`, it can get the same answer.
+In all of these the rejected version of a stored secret is forgotten, and the next run asks for the current one again, unless another run has found one that works.
 
 ## Refreshing
 
@@ -141,7 +141,7 @@ A run reads a stored secret again when it is 5 minutes old, so a change in the s
 | Setting | Default | What it does | To turn it off |
 | --- | --- | --- | --- |
 | `refreshInterval` | 5 minutes | How long a value is used before a run reads the store again. `withRefreshInterval` sets it for one executor | `withoutRefreshInterval()` |
-| `refreshAhead` | on | Reads again **a little before** the interval passes, at a random moment, much more likely the closer it is to the end: 2 % of the interval before it on average, 10 % at most | `refreshAhead(false)` |
+| `refreshAhead` | on | Reads again **a little before** the interval passes, from a random moment on, much more likely the closer it is to the end: about 2 % of the interval before it on average, 10 % at most | `refreshAhead(false)` |
 | `maxAgeIfError` | 1 hour | While that read **fails**, goes on with the value until this long after it was last read | `maxAgeIfError(Duration.ZERO)` |
 
 With the defaults:
@@ -149,18 +149,19 @@ With the defaults:
 | Time since the value was read | What a run does |
 | --- | --- |
 | Up to 4 minutes 30 seconds | Uses it |
-| Until minute 5 | From a random moment on, on average 6 seconds before minute 5, one run reads the store. The others use the value they have, without waiting |
-| Until minute 60 | Reads the store before going on. Only if that fails, uses the old value |
+| Until minute 5 | From a random moment on, about 6 seconds before minute 5 on average, one run reads the store. The others use the value they have, without waiting |
+| Until minute 60 | Reads the store before going on. Only if that fails, uses the old value, and so do the runs of the next 30 seconds without asking again |
 | Longer | Reads the store. If that fails, `run` throws the failure |
 
-- **So a value is older than the interval only while the store fails,** never because it is slow or nobody used the executor. For a strict limit, turn `maxAgeIfError` off: a store that is down when the interval passes then stops the runs.
+- **So a value is older than the interval only while the store fails,** not because it is slow or nobody used the executor. Once a read has failed, the others don't wait for the next tries either. For a strict limit, turn `maxAgeIfError` off: a store that is down when the interval passes then stops the runs.
 - **With an interval of an hour or more, raise `maxAgeIfError` too.** It counts from the last read, so when it isn't longer than the interval it leaves no margin: runs fail once the interval passes, if the store is still down.
 - **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
-- **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. The others don't wait for it while the old value can be used.
+- **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. If the value gets too old before that, the next run tries at once.
 - **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. With the defaults, an alarm on the first one leaves you about 55 minutes to react.
+- **Times follow the service's `clock`:** if it goes back, a value is used for longer.
 - **For practically no limit,** give `maxAgeIfError` a very long duration, such as `Duration.ofDays(3650)`. Then only `timedRefreshFailure` tells you that the store is down.
 - **Without a refresh interval,** nothing expires: a value is used until an action rejects it, someone refreshes it by hand or the application restarts. The store isn't asked meanwhile, so nothing tells you that it is down or that the value is old.
-- **With `withAutoUpdateOn`,** when a refresh finds a new version, the old one is dropped, and the new one is kept once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
+- **With `withAutoUpdateOn`,** the run that finds a new version tries it, and it is kept once an action succeeds with it. Meanwhile the others use the old one, but only until its interval passes. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
 
 These are known techniques: *refresh-ahead* at a random moment, as in *probabilistic early expiration* (XFetch), against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
 
@@ -175,7 +176,7 @@ Without `withAutoUpdateOn`, they read the current version now; if that fails, th
 
 **To make a missing or malformed secret fail at startup,** call `updateLatest()` there on an executor without `withAutoUpdateOn`. With it, run an action that checks the secret.
 
-**To limit calls to the store:** within a service, reads of the same secret and stage (current or previous) at the same time share one call. `minRefetchInterval` also reuses an answer for a while after it, even a failure or that there is no such secret, which limits the calls during an outage. It is zero by default. It applies to refreshes by hand and to recovery too, which can then get an answer from before a rotation, so keep it shorter than the refresh interval.
+**To limit calls to the store,** within a service, reads of the same secret and stage (current or previous) at the same time share one call. So a refresh by hand can join a read that started just before a rotation and get the older version; the next one asks again. Interrupting a thread that waits for a shared call doesn't end its wait.
 
 ## Errors
 
@@ -186,14 +187,14 @@ Without `withAutoUpdateOn`, they read the current version now; if that fails, th
 | `InvalidSecretFormatException`, a subclass of `SecretStoreException` | The payload doesn't fit the type: at `build()` for an inline value, when it is read for a stored one |
 | `UnknownSecretException` | The store has no current version of the secret |
 | The store's own | The read this run made failed |
-| `SecretStoreException` | The read failed, and this run shared or reused it |
+| `SecretStoreException` | The read failed, and this run was waiting for it |
 | `SecretRefreshException` | `secrets.updateLatest` failed for some executor, after trying all of them |
 
 ### What can show a secret
 
 The built-in types' `toString` shows no value. The library's exceptions and events show the names of properties and stored secrets, so keep secret values out of names. What others make isn't covered:
 
-- **Exceptions of your action, and of the store for the run that calls it,** reach the caller as they are, also as causes or suppressed ones. Check that they don't quote the secret, as an HTTP client's can do with a URL. For a shared or reused failure, `SecretStoreException` names the secret, and its cause has only the class name of the original and, when it can be copied, its stack trace, which names only code unless it was set by hand.
+- **Exceptions of your action, and of the store for the run that calls it,** reach the caller as they are, also as causes or suppressed ones. Check that they don't quote the secret, as an HTTP client's can do with a URL. For a shared failure, `SecretStoreException` names the secret, and its cause has only the class name of the original and, when it can be copied, its stack trace, which names only code unless it was set by hand.
 - **Your own secret types** decide what they print.
 - **The map's `toString`** masks the values, but shows the keys. `get`, `values` and `entrySet` give the values as they are.
 
