@@ -43,7 +43,8 @@ final class Scenario implements SecretLifecycleListener {
                 .store(store)
                 .externalReferencePrefix(PREFIX)
                 .lifecycleListener(this)
-                .clock(clock);
+                .clock(clock)
+                .random(() -> 0.5);
     }
 
     SecretExecutor<SimpleSecret> plain() {

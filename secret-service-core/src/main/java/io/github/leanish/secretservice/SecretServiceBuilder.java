@@ -9,6 +9,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -21,8 +23,11 @@ public final class SecretServiceBuilder {
     private @Nullable String externalReferencePrefix;
     private SecretLifecycleListener lifecycleListener = new SecretLifecycleListener() { };
     private @Nullable Duration refreshInterval;
+    private boolean refreshAhead = true;
+    private Duration staleIfError = Duration.ofHours(1);
     private Duration minRefetchInterval = Duration.ZERO;
     private Clock clock = Clock.systemUTC();
+    private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
 
     SecretServiceBuilder() { }
 
@@ -57,11 +62,34 @@ public final class SecretServiceBuilder {
     }
 
     /**
-     * Refreshes each executor of a stored secret on its next run once this long has passed since it last read the
-     * current version. Off by default. See {@link SecretExecutorBuilder#withRefreshInterval}.
+     * How long an executor uses a stored secret after reading its current version, before a run reads it again. Off by
+     * default. {@link #refreshAhead} and {@link #staleIfError} say how strict it is. See
+     * {@link SecretExecutorBuilder#withRefreshInterval}.
      */
     public SecretServiceBuilder refreshInterval(Duration interval) {
         this.refreshInterval = Objects.requireNonNull(interval, "interval");
+        return this;
+    }
+
+    /**
+     * Whether to refresh a little before the interval passes, at a random moment that is much more likely the closer it is to the
+     * end: 2 % of the interval before it on average, and never more than 10 %. The run that refreshes waits for the store
+     * and the others go on with the version they have, and processes that started together don't all ask the store at once.
+     * On by default. When off, the refresh is due exactly when the interval passes. It has no effect
+     * without a refresh interval.
+     */
+    public SecretServiceBuilder refreshAhead(boolean enabled) {
+        this.refreshAhead = enabled;
+        return this;
+    }
+
+    /**
+     * How long after the refresh interval a version can still be used while refreshing it fails, whatever the failure. One
+     * hour by default. After that, runs fail until the store answers. Zero turns it off: no version is used after its
+     * interval. It has no effect without a refresh interval.
+     */
+    public SecretServiceBuilder staleIfError(Duration limit) {
+        this.staleIfError = Objects.requireNonNull(limit, "limit");
         return this;
     }
 
@@ -83,13 +111,19 @@ public final class SecretServiceBuilder {
         return this;
     }
 
+    /** Chooses the moments of {@link #refreshAhead}, with numbers from 0, included, to 1, excluded. For tests. */
+    SecretServiceBuilder random(DoubleSupplier random) {
+        this.random = random;
+        return this;
+    }
+
     /**
      * Builds the service, without calling the store.
      *
      * @throws IllegalStateException when the property source is missing, only one of store and prefix is set, or the
      *         prefix isn't valid
-     * @throws IllegalArgumentException when the refresh interval isn't positive or the minimum refetch interval is
-     *         negative
+     * @throws IllegalArgumentException when the refresh interval isn't positive, or the minimum refetch interval or the
+     *         stale-if-error limit is negative
      */
     public SecretService build() {
         if (propertySource == null) {
@@ -107,7 +141,11 @@ public final class SecretServiceBuilder {
         if (minRefetchInterval.isNegative()) {
             throw new IllegalArgumentException("The minimum refetch interval is negative: " + minRefetchInterval);
         }
-        return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener, refreshInterval, clock);
+        if (staleIfError.isNegative()) {
+            throw new IllegalArgumentException("The stale-if-error limit is negative: " + staleIfError);
+        }
+        return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener,
+                new RefreshPolicy(refreshInterval, refreshAhead, staleIfError), clock, random);
     }
 
     private Optional<ExternalSecrets> externalSecrets() {

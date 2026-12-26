@@ -29,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.leanish.secretservice.Scenario.Rejected;
+import io.github.leanish.secretservice.testkit.InMemorySecretStore;
 
 class SecretServiceTest {
 
@@ -159,12 +160,38 @@ class SecretServiceTest {
             SecretServiceBuilder zeroRefresh = scenario.serviceBuilder().refreshInterval(Duration.ZERO);
             SecretServiceBuilder negativeRefetch = scenario.serviceBuilder()
                     .minRefetchInterval(Duration.ofMillis(-1));
+            SecretServiceBuilder negativeStale = scenario.serviceBuilder().staleIfError(Duration.ofMillis(-1));
             SecretExecutorBuilder<SimpleSecret> executor = scenario.serviceBuilder().build()
                     .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class);
 
             assertThatIllegalArgumentException().isThrownBy(zeroRefresh::build);
+            assertThatIllegalArgumentException().isThrownBy(negativeStale::build);
             assertThatIllegalArgumentException().isThrownBy(negativeRefetch::build);
             assertThatIllegalArgumentException().isThrownBy(() -> executor.withRefreshInterval(Duration.ZERO));
+        }
+
+        @Test
+        void refreshesByTimeWithTheDefaultSettings() {
+            InMemorySecretStore store = new InMemorySecretStore();
+            store.put("key", "{\"secret\": \"v1\"}");
+            TestClock clock = new TestClock();
+            SecretExecutor<SimpleSecret> executor = SecretService.builder()
+                    .propertySource(name -> "stored:key")
+                    .store(store)
+                    .externalReferencePrefix("stored:")
+                    .refreshInterval(Duration.ofMinutes(10))
+                    .clock(clock)
+                    .build()
+                    .executorBuilderFor("any", SimpleSecret.class)
+                    .build();
+            executor.run(secret -> secret);
+
+            clock.advance(Duration.ofMinutes(9).minusMillis(1));
+            executor.run(secret -> secret);
+            assertThat(store.currentFetches("key")).isEqualTo(1);
+            clock.advance(Duration.ofMinutes(1).plusMillis(1));
+            executor.run(secret -> secret);
+            assertThat(store.currentFetches("key")).isEqualTo(2);
         }
 
         @Test

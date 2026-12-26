@@ -7,6 +7,7 @@ package io.github.leanish.secretservice;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -76,15 +77,15 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     }
 
     private Attempt firstAttempt() {
-        cache.clearIfDue();
+        Optional<SecretVersion<T>> refreshed = cache.refreshIfDue(newer -> cache.clear());
         Slot<T> start = cache.slot();
         return start.version().<Attempt>map(version -> new HeldAttempt(version, start))
-                .orElseGet(() -> firstReadFrom(start));
+                .orElseGet(() -> firstReadFrom(start, refreshed));
     }
 
-    private Attempt firstReadFrom(Slot<T> start) {
-        // Not shared with other runs: each one that finds nothing held asks the store.
-        Recovery own = new Recovery(start);
+    private Attempt firstReadFrom(Slot<T> start, Optional<SecretVersion<T>> refreshed) {
+        // Not shared with other runs: each one that finds nothing held asks the store, unless its refresh just did.
+        Recovery own = new Recovery(start, () -> refreshed.orElseGet(source::current));
         return new FetchedAttempt(own.current.get(), own);
     }
 
@@ -141,7 +142,7 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
 
     private Recovery startRecovery() {
         Slot<T> held = cache.slot();
-        return new Recovery(held.isEmpty() ? cache.clear() : held);
+        return new Recovery(held.isEmpty() ? cache.clear() : held, source::current);
     }
 
     /** Tries what another run or a refresh put in the cache after the slot a run started from, if anything. */
@@ -246,15 +247,15 @@ final class RotationAwareSecretExecutor<T> implements SecretExecutor<T> {
     private final class Recovery {
 
         private final Slot<T> start;
-        private final SharedCall<SecretVersion<T>> current =
-                new SharedCall<>(source.secretName(), source::current);
+        private final SharedCall<SecretVersion<T>> current;
         private final SharedCall<Optional<SecretVersion<T>>> previous =
                 new SharedCall<>(source.secretName(), source::previous);
         /** The empty slot this recovery left after a failure. Another run that shares it may still succeed. */
         private Optional<Slot<T>> cleared = Optional.empty();
 
-        Recovery(Slot<T> start) {
+        Recovery(Slot<T> start, Supplier<SecretVersion<T>> readCurrent) {
             this.start = start;
+            this.current = new SharedCall<>(source.secretName(), readCurrent);
         }
 
         /** The current version, unless it is the rejected one; then the previous version, unless that is the same. */

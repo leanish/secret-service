@@ -520,10 +520,10 @@ class RotationAwareSecretExecutorTest {
         }
 
         @Test
-        void dropsTheVersionWhenTheIntervalHasPassed() throws Exception {
+        void dropsTheVersionWhenARefreshByTimeFindsAnother() throws Exception {
             scenario.rotate();
             SecretExecutor<SimpleSecret> executor =
-                    scenario.rotationAware(service -> service.refreshInterval(Duration.ofMinutes(5)));
+                    scenario.rotationAware(service -> service.refreshInterval(Duration.ofMinutes(5)).refreshAhead(false));
             executor.run(Scenario.rejecting());
             scenario.rotate();
             scenario.takeLog();
@@ -538,20 +538,33 @@ class RotationAwareSecretExecutorTest {
         }
 
         @Test
-        void asksTheStoreOnEachRunWhenItFailsAfterTheInterval() throws Exception {
+        void keepsTheVersionWhenARefreshByTimeFindsTheSame() throws Exception {
             scenario.rotate();
             SecretExecutor<SimpleSecret> executor =
                     scenario.rotationAware(service -> service.refreshInterval(Duration.ofMinutes(5)));
             executor.run(Scenario.rejecting());
+            scenario.takeLog();
             scenario.clock().advance(Duration.ofMinutes(5));
 
-            for (int run = 0; run < 2; run++) {
-                IllegalStateException failure = new IllegalStateException("throttled");
-                scenario.store().failNext(Scenario.SECRET, failure);
-                assertThatThrownBy(() -> executor.run(Scenario.rejecting())).isSameAs(failure);
-            }
-
             assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+
+            assertThat(scenario.takeLog()).containsExactly("latestRetrieved", "cachedSuccess v1");
+        }
+
+        @Test
+        void goesBackToThePreviousVersionWhenTheRefreshedOneIsRejected() throws Exception {
+            scenario.rotate();
+            SecretExecutor<SimpleSecret> executor =
+                    scenario.rotationAware(service -> service.refreshInterval(Duration.ofMinutes(5)));
+            executor.run(Scenario.rejecting());
+            scenario.rotate();
+            scenario.takeLog();
+            scenario.clock().advance(Duration.ofMinutes(5));
+
+            assertThat(executor.run(Scenario.rejecting("v2"))).isEqualTo("v1");
+
+            assertThat(scenario.takeLog()).containsExactly(
+                    "latestRetrieved", "freshFailure v2", "previousRetrieved", "freshSuccess v1");
         }
     }
 }

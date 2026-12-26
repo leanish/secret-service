@@ -176,7 +176,7 @@ class PlainSecretExecutorTest {
     class RefreshingByTime {
 
         private final SecretExecutor<SimpleSecret> executor =
-                holdingV1(scenario.plain(service -> service.refreshInterval(FIVE_MINUTES)));
+                holdingV1(scenario.plain(service -> service.refreshInterval(FIVE_MINUTES).refreshAhead(false)));
 
         @Test
         void readsAgainOnceTheIntervalHasPassed() {
@@ -233,12 +233,12 @@ class PlainSecretExecutorTest {
         }
 
         @Test
-        void waitsAnotherIntervalAfterAFailure() {
+        void waitsATenthOfTheIntervalAfterAFailure() {
             scenario.clock().advance(FIVE_MINUTES);
             scenario.store().failNext(Scenario.SECRET, new IllegalStateException("throttled"));
             use();
 
-            scenario.clock().advance(FIVE_MINUTES.minus(ONE_MILLISECOND));
+            scenario.clock().advance(FIVE_MINUTES.dividedBy(10).minus(ONE_MILLISECOND));
             for (int i = 0; i < 1_000; i++) {
                 use();
             }
