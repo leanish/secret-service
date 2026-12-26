@@ -53,7 +53,7 @@ public interface SecretLifecycleListener {
 
     /**
      * A refresh by time failed, and the version the executor had is too old to use, see
-     * {@link SecretServiceBuilder#staleIfError}. Runs fail until the store answers. It is reported once, when the version
+     * {@link SecretServiceBuilder#maxAgeIfError}. Runs fail until the store answers. It is reported once, when the version
      * is dropped, and also logged as an error.
      *
      * @param failure stands in for the original exception, which the run throws

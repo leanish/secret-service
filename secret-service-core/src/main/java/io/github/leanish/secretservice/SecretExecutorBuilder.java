@@ -28,11 +28,11 @@ public interface SecretExecutorBuilder<T> {
 
     /**
      * How long the executor uses a version after reading the current one from the store. Then a run reads it again; no
-     * thread runs in the background. Overrides the service's interval.
+     * thread runs in the background. Overrides the service's interval, which is 5 minutes by default.
      *
      * <p>That read happens {@linkplain SecretServiceBuilder#refreshAhead a little earlier} by default. If it fails, the
      * executor reports {@link SecretLifecycleListener#onTimedRefreshFailure}, tries again after a tenth of the interval, a
-     * minute at most, and meanwhile keeps its version for as long as {@link SecretServiceBuilder#staleIfError} allows.
+     * minute at most, and meanwhile keeps its version for as long as {@link SecretServiceBuilder#maxAgeIfError} allows.
      * After that it reports {@link SecretLifecycleListener#onStaleVersionDropped}, and its runs fail until the store answers.
      *
      * @throws IllegalArgumentException when the interval isn't positive

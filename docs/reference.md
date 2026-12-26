@@ -60,7 +60,6 @@ SecretService secrets = SecretService.builder()
         .propertySource(System::getenv)
         .store(store)
         .externalReferencePrefix("aws-secret:")
-        .refreshInterval(Duration.ofMinutes(10))
         .build();
 ```
 
@@ -137,28 +136,30 @@ In all of these the rejected version of a stored secret is forgotten, and the ne
 
 ### By time
 
-`refreshInterval` on the service, or `withRefreshInterval` on one executor, is how long a stored secret is used before a run reads its current version again. It is off by default, and there is no background thread. Once it is set, two settings of the service, both on by default, say how strict it is:
+A run reads a stored secret again when it is 5 minutes old, so a change in the store arrives without a restart. There is no background thread. These settings of the service say when, and all are on by default:
 
-| Setting | What it does | To turn it off |
-| --- | --- | --- |
-| `refreshAhead` | Reads again **a little before** the interval passes, at a random moment, much more likely the closer it is to the end: 2 % of the interval before it on average, 10 % at most | `refreshAhead(false)` |
-| `staleIfError` | While that read **fails**, goes on with the value for up to 1 hour **after** the interval | `staleIfError(Duration.ZERO)`, or another duration to change the limit |
+| Setting | Default | What it does | To turn it off |
+| --- | --- | --- | --- |
+| `refreshInterval` | 5 minutes | How long a value is used before a run reads the store again. `withRefreshInterval` sets it for one executor | `withoutRefreshInterval()` |
+| `refreshAhead` | on | Reads again **a little before** the interval passes, at a random moment, much more likely the closer it is to the end: 2 % of the interval before it on average, 10 % at most | `refreshAhead(false)` |
+| `maxAgeIfError` | 1 hour | While that read **fails**, goes on with the value until this long after it was last read | `maxAgeIfError(Duration.ZERO)` |
 
-With an interval of 10 minutes:
+With the defaults:
 
 | Time since the value was read | What a run does |
 | --- | --- |
-| Up to 9 minutes | Uses it |
-| 9 to 10 minutes | From a random moment on, on average 12 seconds before minute 10, one run reads the store. The others use the value they have, without waiting |
-| 10 minutes to 1 hour 10 minutes | Reads the store before going on. Only if that fails, uses the old value |
+| Up to 4 minutes 30 seconds | Uses it |
+| Until minute 5 | From a random moment on, on average 6 seconds before minute 5, one run reads the store. The others use the value they have, without waiting |
+| Until minute 60 | Reads the store before going on. Only if that fails, uses the old value |
 | Longer | Reads the store. If that fails, `run` throws the failure |
 
-- **So a value is older than the interval only while the store fails,** never because it is slow or nobody used the executor. For a strict limit, turn `staleIfError` off: a store that is down when the interval passes then stops the runs.
+- **So a value is older than the interval only while the store fails,** never because it is slow or nobody used the executor. For a strict limit, turn `maxAgeIfError` off: a store that is down when the interval passes then stops the runs.
+- **With an interval of an hour or more, raise `maxAgeIfError` too.** It counts from the last read, so when it isn't longer than the interval it leaves no margin: runs fail once the interval passes, if the store is still down.
 - **Any failure counts,** also a secret that was deleted or can't be parsed. To stop using a secret at once, revoke it where it is accepted.
 - **After a failure,** a run tries again once a tenth of the interval has passed, a minute at most. The others don't wait for it while the old value can be used.
-- **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. An alarm on the first one leaves you up to an hour to react.
-- **For practically no limit,** give `staleIfError` a very long duration, such as `Duration.ofDays(3650)`. Then only `timedRefreshFailure` tells you that the store is down.
-- **Without an interval,** nothing expires: a value is used until an action rejects it, someone refreshes it by hand or the application restarts. The store isn't asked meanwhile, so nothing tells you that it is down or that the value is old.
+- **An outage doesn't go unnoticed.** Each failed refresh is logged as a warning while the old value is still used, and as an error, once, when it is too old and runs start to fail. To raise an alarm, use the same two moments in the service's [`lifecycleListener`](#listeners): `onTimedRefreshFailure` and `onStaleVersionDropped`, which `CountingLifecycleListener` counts as `timedRefreshFailure` and `staleVersionDropped`. With the defaults, an alarm on the first one leaves you about 55 minutes to react.
+- **For practically no limit,** give `maxAgeIfError` a very long duration, such as `Duration.ofDays(3650)`. Then only `timedRefreshFailure` tells you that the store is down.
+- **Without a refresh interval,** nothing expires: a value is used until an action rejects it, someone refreshes it by hand or the application restarts. The store isn't asked meanwhile, so nothing tells you that it is down or that the value is old.
 - **With `withAutoUpdateOn`,** when a refresh finds a new version, the old one is dropped, and the new one is kept once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
 
 These are known techniques: *refresh-ahead* at a random moment, as in *probabilistic early expiration* (XFetch), against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.

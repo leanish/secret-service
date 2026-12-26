@@ -80,8 +80,9 @@ final class RefreshTimer {
     }
 
     private boolean isUsable(Schedule current, Instant now) {
-        Duration overdue = Duration.between(current.readAt(), now).minus(current.interval());
-        return overdue.isNegative() || (current.failing() && overdue.compareTo(policy.staleIfError()) < 0);
+        Duration age = Duration.between(current.readAt(), now);
+        return age.compareTo(current.interval()) < 0
+                || (current.failing() && age.compareTo(policy.maxAgeIfError()) < 0);
     }
 
     /**

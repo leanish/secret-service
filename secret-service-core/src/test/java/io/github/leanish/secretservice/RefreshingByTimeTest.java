@@ -71,7 +71,7 @@ class RefreshingByTimeTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void usesTheVersionForAnHourMoreWhileTheStoreFails(boolean rotationAware) throws Exception {
+    void usesTheVersionForAnHourAfterReadingItWhileTheStoreFails(boolean rotationAware) throws Exception {
         SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware, scenario.serviceBuilder());
         scenario.clock().advance(INTERVAL);
 
@@ -79,7 +79,7 @@ class RefreshingByTimeTest {
         assertThat(scenario.takeLog()).containsExactly(
                 "timedRefreshFailure " + Scenario.SECRET + " " + IllegalStateException.class.getName(), "cachedSuccess v1");
 
-        scenario.clock().advance(Duration.ofHours(1).minus(MILLISECOND));
+        scenario.clock().advance(Duration.ofHours(1).minus(INTERVAL).minus(MILLISECOND));
         assertThat(runWithAFailingStore(executor)).isEqualTo("v1");
         scenario.takeLog();
 
@@ -118,9 +118,9 @@ class RefreshingByTimeTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void failsOnceTheIntervalPassesWithoutStaleIfError(boolean rotationAware) throws Exception {
+    void failsOnceTheIntervalPassesWithoutAMaximumAge(boolean rotationAware) throws Exception {
         SecretExecutor<SimpleSecret> executor = holdingV1(rotationAware,
-                scenario.serviceBuilder().refreshAhead(false).staleIfError(Duration.ZERO));
+                scenario.serviceBuilder().refreshAhead(false).maxAgeIfError(Duration.ZERO));
 
         scenario.clock().advance(INTERVAL.minus(MILLISECOND));
         assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
@@ -177,6 +177,32 @@ class RefreshingByTimeTest {
         assertThat(scenario.currentFetches()).isEqualTo(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refreshesEveryFiveMinutesByDefault(boolean rotationAware) throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(
+                buildAsConfigured(rotationAware, scenario.serviceBuilder().refreshAhead(false)));
+        scenario.rotate();
+
+        scenario.clock().advance(Duration.ofMinutes(5).minus(MILLISECOND));
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+        scenario.clock().advance(MILLISECOND);
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v2");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void neverRefreshesByTimeWithoutAnInterval(boolean rotationAware) throws Exception {
+        SecretExecutor<SimpleSecret> executor = holdingV1(
+                buildAsConfigured(rotationAware, scenario.serviceBuilder().withoutRefreshInterval()));
+        scenario.rotate();
+
+        scenario.clock().advance(Duration.ofDays(10_000));
+
+        assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
+        assertThat(scenario.currentFetches()).isEqualTo(1);
+    }
+
     @Test
     void aRefreshByHandWinsOverASlowOneByTime() throws Exception {
         SecretExecutor<SimpleSecret> executor = holdingV1(true, scenario.serviceBuilder().store(store));
@@ -214,15 +240,22 @@ class RefreshingByTimeTest {
     }
 
     private SecretExecutor<SimpleSecret> holdingV1(boolean rotationAware, SecretServiceBuilder service) throws Exception {
+        return holdingV1(build(rotationAware, service));
+    }
+
+    private SecretExecutor<SimpleSecret> holdingV1(SecretExecutor<SimpleSecret> executor) throws Exception {
         scenario.rotate();
-        SecretExecutor<SimpleSecret> executor = build(rotationAware, service);
         assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
         scenario.takeLog();
         return executor;
     }
 
     private static SecretExecutor<SimpleSecret> build(boolean rotationAware, SecretServiceBuilder service) {
-        SecretExecutorBuilder<SimpleSecret> builder = service.refreshInterval(INTERVAL).build()
+        return buildAsConfigured(rotationAware, service.refreshInterval(INTERVAL));
+    }
+
+    private static SecretExecutor<SimpleSecret> buildAsConfigured(boolean rotationAware, SecretServiceBuilder service) {
+        SecretExecutorBuilder<SimpleSecret> builder = service.build()
                 .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class);
         return (rotationAware ? builder.withAutoUpdateOn(Scenario.Rejected.class) : builder).build();
     }

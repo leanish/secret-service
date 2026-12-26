@@ -48,7 +48,7 @@ class RefreshTimerTest {
     @ParameterizedTest
     @CsvSource({"PT5M, PT30S", "PT10M, PT1M", "PT24H, PT1M"})
     void triesAgainAfterATenthOfTheIntervalOrAMinute(Duration interval, Duration expected) {
-        RefreshTimer timer = read(new RefreshPolicy(interval, false, Duration.ofHours(1)), 0);
+        RefreshTimer timer = read(new RefreshPolicy(interval, false, interval.plusHours(1)), 0);
         clock.advance(interval);
 
         timer.postpone();
@@ -62,7 +62,7 @@ class RefreshTimerTest {
 
     @Test
     void isDueAsSoonAsTheVersionCannotBeUsedAnyMore() {
-        RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ofSeconds(20)), 0);
+        RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ofMinutes(10).plusSeconds(20)), 0);
         clock.advance(Duration.ofMinutes(10));
         timer.postpone();
 
@@ -71,6 +71,19 @@ class RefreshTimerTest {
         assertThat(timer.isUsable()).isTrue();
         clock.advance(MILLISECOND);
         assertThat(timer.isDue()).isTrue();
+        assertThat(timer.isUsable()).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PT0S", "PT59M", "PT1H"})
+    void hasNoMarginWhenTheMaximumAgeIsNotLongerThanTheInterval(Duration maxAge) {
+        RefreshTimer timer = read(new RefreshPolicy(Duration.ofHours(1), false, maxAge), 0);
+        clock.advance(Duration.ofHours(1).minus(MILLISECOND));
+        assertThat(timer.isUsable()).isTrue();
+        clock.advance(MILLISECOND);
+
+        timer.postpone();
+
         assertThat(timer.isUsable()).isFalse();
     }
 

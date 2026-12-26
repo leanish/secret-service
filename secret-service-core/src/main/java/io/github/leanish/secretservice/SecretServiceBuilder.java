@@ -22,9 +22,9 @@ public final class SecretServiceBuilder {
     private @Nullable SecretStore store;
     private @Nullable String externalReferencePrefix;
     private SecretLifecycleListener lifecycleListener = new SecretLifecycleListener() { };
-    private @Nullable Duration refreshInterval;
+    private @Nullable Duration refreshInterval = Duration.ofMinutes(5);
     private boolean refreshAhead = true;
-    private Duration staleIfError = Duration.ofHours(1);
+    private Duration maxAgeIfError = Duration.ofHours(1);
     private Duration minRefetchInterval = Duration.ZERO;
     private Clock clock = Clock.systemUTC();
     private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
@@ -62,12 +62,21 @@ public final class SecretServiceBuilder {
     }
 
     /**
-     * How long an executor uses a stored secret after reading its current version, before a run reads it again. Off by
-     * default. {@link #refreshAhead} and {@link #staleIfError} say how strict it is. See
-     * {@link SecretExecutorBuilder#withRefreshInterval}.
+     * How long an executor uses a stored secret after reading its current version, before a run reads it again. 5 minutes by
+     * default. {@link #refreshAhead} and {@link #maxAgeIfError} say how strict it is. See
+     * {@link SecretExecutorBuilder#withRefreshInterval}, and {@link #withoutRefreshInterval} to turn it off.
      */
     public SecretServiceBuilder refreshInterval(Duration interval) {
         this.refreshInterval = Objects.requireNonNull(interval, "interval");
+        return this;
+    }
+
+    /**
+     * Turns the refresh by time off, except for executors that set their own interval. A version is then used until an action
+     * rejects it or it is refreshed by hand, and nothing tells that the store is down meanwhile.
+     */
+    public SecretServiceBuilder withoutRefreshInterval() {
+        this.refreshInterval = null;
         return this;
     }
 
@@ -84,15 +93,15 @@ public final class SecretServiceBuilder {
     }
 
     /**
-     * How long after the refresh interval a version can still be used while refreshing it fails, whatever the failure. One
-     * hour by default. After that, runs fail until the store answers. Zero turns it off: no version is used after its
-     * interval. It has no effect without a refresh interval.
+     * How long a version can be used after it was last read while refreshing it fails, whatever the failure. One hour by
+     * default. After that, runs fail until the store answers. It only extends the refresh interval: when it isn't longer than
+     * that, and so with zero, no version is used after its interval. It has no effect without a refresh interval.
      *
      * <p>Each failed refresh is logged and reported, see {@link SecretLifecycleListener#onTimedRefreshFailure}, and so is
      * the moment the version gets too old, see {@link SecretLifecycleListener#onStaleVersionDropped}.
      */
-    public SecretServiceBuilder staleIfError(Duration limit) {
-        this.staleIfError = Objects.requireNonNull(limit, "limit");
+    public SecretServiceBuilder maxAgeIfError(Duration maxAge) {
+        this.maxAgeIfError = Objects.requireNonNull(maxAge, "maxAge");
         return this;
     }
 
@@ -126,7 +135,7 @@ public final class SecretServiceBuilder {
      * @throws IllegalStateException when the property source is missing, only one of store and prefix is set, or the
      *         prefix isn't valid
      * @throws IllegalArgumentException when the refresh interval isn't positive, or the minimum refetch interval or the
-     *         stale-if-error limit is negative
+     *         maximum age is negative
      */
     public SecretService build() {
         if (propertySource == null) {
@@ -144,11 +153,11 @@ public final class SecretServiceBuilder {
         if (minRefetchInterval.isNegative()) {
             throw new IllegalArgumentException("The minimum refetch interval is negative: " + minRefetchInterval);
         }
-        if (staleIfError.isNegative()) {
-            throw new IllegalArgumentException("The stale-if-error limit is negative: " + staleIfError);
+        if (maxAgeIfError.isNegative()) {
+            throw new IllegalArgumentException("The maximum age if a refresh fails is negative: " + maxAgeIfError);
         }
         return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener,
-                new RefreshPolicy(refreshInterval, refreshAhead, staleIfError), clock, random);
+                new RefreshPolicy(refreshInterval, refreshAhead, maxAgeIfError), clock, random);
     }
 
     private Optional<ExternalSecrets> externalSecrets() {

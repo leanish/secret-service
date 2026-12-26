@@ -160,12 +160,12 @@ class SecretServiceTest {
             SecretServiceBuilder zeroRefresh = scenario.serviceBuilder().refreshInterval(Duration.ZERO);
             SecretServiceBuilder negativeRefetch = scenario.serviceBuilder()
                     .minRefetchInterval(Duration.ofMillis(-1));
-            SecretServiceBuilder negativeStale = scenario.serviceBuilder().staleIfError(Duration.ofMillis(-1));
+            SecretServiceBuilder negativeMaxAge = scenario.serviceBuilder().maxAgeIfError(Duration.ofMillis(-1));
             SecretExecutorBuilder<SimpleSecret> executor = scenario.serviceBuilder().build()
                     .executorBuilderFor(Scenario.PROPERTY, SimpleSecret.class);
 
             assertThatIllegalArgumentException().isThrownBy(zeroRefresh::build);
-            assertThatIllegalArgumentException().isThrownBy(negativeStale::build);
+            assertThatIllegalArgumentException().isThrownBy(negativeMaxAge::build);
             assertThatIllegalArgumentException().isThrownBy(negativeRefetch::build);
             assertThatIllegalArgumentException().isThrownBy(() -> executor.withRefreshInterval(Duration.ZERO));
         }

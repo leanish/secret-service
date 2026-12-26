@@ -16,7 +16,8 @@ import lombok.With;
  *
  * @param interval how long a version is used after it was read; null when it isn't refreshed by time
  * @param ahead whether to read again a little before the interval passes, at a random moment
- * @param staleIfError how long after the interval a version can still be used while the refresh fails
+ * @param maxAgeIfError how long after it was read a version can be used while the refresh fails; without effect when it isn't
+ *        longer than the interval
  */
 @With
-record RefreshPolicy(@Nullable Duration interval, boolean ahead, Duration staleIfError) { }
+record RefreshPolicy(@Nullable Duration interval, boolean ahead, Duration maxAgeIfError) { }
