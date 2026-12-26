@@ -141,7 +141,7 @@ In all of these the rejected version of a stored secret is forgotten, and the ne
 
 | Setting | What it does | To turn it off |
 | --- | --- | --- |
-| `refreshAhead` | Reads again **a little before** the interval passes, at a random moment in its last tenth | `refreshAhead(false)` |
+| `refreshAhead` | Reads again **a little before** the interval passes, at a random moment, much more likely the closer it is to the end: 2 % of the interval before it on average, 10 % at most | `refreshAhead(false)` |
 | `staleIfError` | While that read **fails**, goes on with the value for up to 1 hour **after** the interval | `staleIfError(Duration.ZERO)`, or another duration to change the limit |
 
 With an interval of 10 minutes:
@@ -149,7 +149,7 @@ With an interval of 10 minutes:
 | Time since the value was read | What a run does |
 | --- | --- |
 | Up to 9 minutes | Uses it |
-| 9 to 10 minutes | From a random moment on, one run reads the store. The others use the value they have, without waiting |
+| 9 to 10 minutes | From a random moment on, on average 12 seconds before minute 10, one run reads the store. The others use the value they have, without waiting |
 | 10 minutes to 1 hour 10 minutes | Reads the store before going on. Only if that fails, uses the old value |
 | Longer | Reads the store. If that fails, `run` throws the failure |
 
@@ -159,7 +159,7 @@ With an interval of 10 minutes:
 - **To notice it,** listen to `onTimedRefreshFailure` of the service's [`lifecycleListener`](#listeners), which does nothing by default.
 - **With `withAutoUpdateOn`,** a new version replaces the old one only once an action succeeds with it. If an action rejects the old value during an outage, there is nothing else to try: the value is dropped, and runs fail until the store answers.
 
-These are known techniques: *refresh-ahead* with *jitter*, against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
+These are known techniques: *refresh-ahead* at a random moment, as in *probabilistic early expiration* (XFetch), against a *cache stampede* (everyone asking the store at once), and *stale-if-error*.
 
 ### By hand
 

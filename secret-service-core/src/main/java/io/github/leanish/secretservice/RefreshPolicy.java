@@ -15,7 +15,7 @@ import lombok.With;
  * When an executor refreshes by time.
  *
  * @param interval how long a version is used after it was read; null when it isn't refreshed by time
- * @param ahead whether to read again at a random moment shortly before the interval passes
+ * @param ahead whether to read again a little before the interval passes, at a random moment
  * @param staleIfError how long after the interval a version can still be used while the refresh fails
  */
 @With

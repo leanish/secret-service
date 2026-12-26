@@ -18,7 +18,9 @@ import io.github.leanish.secretservice.StoreFetcher.Answer;
 final class RefreshTimer {
 
     private static final Duration LONGEST_WAIT_AFTER_A_FAILURE = Duration.ofMinutes(1);
-    private static final int RANDOM_STEPS = 1_000;
+    private static final double AVERAGE_SHARE_AHEAD = 0.02;
+    private static final double LONGEST_SHARE_AHEAD = 0.1;
+    private static final int PARTS = 1_000_000;
 
     private final RefreshPolicy policy;
     private final Clock clock;
@@ -82,11 +84,19 @@ final class RefreshTimer {
         return overdue.isNegative() || (current.failing() && overdue.compareTo(policy.staleIfError()) < 0);
     }
 
-    /** Up to a tenth of the interval, so the processes that read at the same time don't all read again together. */
+    /**
+     * How long before the interval passes to refresh, so the processes that read at the same time don't all read again
+     * together. It follows an exponential distribution, as in XFetch (probabilistic early expiration): the closer to the
+     * end, the more likely. Unlike there, it is drawn once for each answer and not in each run, so it doesn't depend on how
+     * many runs there are.
+     */
     private Duration ahead(Duration interval) {
-        return policy.ahead()
-                ? interval.dividedBy(10L * RANDOM_STEPS).multipliedBy((long) (random.getAsDouble() * RANDOM_STEPS))
-                : Duration.ZERO;
+        if (!policy.ahead()) {
+            return Duration.ZERO;
+        }
+        double share = Math.min(LONGEST_SHARE_AHEAD, -Math.log(1 - random.getAsDouble()) * AVERAGE_SHARE_AHEAD);
+        // Dividing first keeps the longest intervals from overflowing.
+        return interval.dividedBy(PARTS).multipliedBy((long) (share * PARTS));
     }
 
     /**

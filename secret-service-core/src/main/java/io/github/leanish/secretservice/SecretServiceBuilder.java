@@ -9,6 +9,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -25,6 +27,7 @@ public final class SecretServiceBuilder {
     private Duration staleIfError = Duration.ofHours(1);
     private Duration minRefetchInterval = Duration.ZERO;
     private Clock clock = Clock.systemUTC();
+    private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
 
     SecretServiceBuilder() { }
 
@@ -69,9 +72,10 @@ public final class SecretServiceBuilder {
     }
 
     /**
-     * Whether to refresh a little before the interval passes, at a random moment in its last tenth. The run that refreshes
-     * waits for the store and the others go on with the version they have, and processes that started together don't all
-     * ask the store at once. On by default. When off, the refresh is due exactly when the interval passes. It has no effect
+     * Whether to refresh a little before the interval passes, at a random moment that is much more likely the closer it is to the
+     * end: 2 % of the interval before it on average, and never more than 10 %. The run that refreshes waits for the store
+     * and the others go on with the version they have, and processes that started together don't all ask the store at once.
+     * On by default. When off, the refresh is due exactly when the interval passes. It has no effect
      * without a refresh interval.
      */
     public SecretServiceBuilder refreshAhead(boolean enabled) {
@@ -107,6 +111,12 @@ public final class SecretServiceBuilder {
         return this;
     }
 
+    /** Chooses the moments of {@link #refreshAhead}, with numbers from 0, included, to 1, excluded. For tests. */
+    SecretServiceBuilder random(DoubleSupplier random) {
+        this.random = random;
+        return this;
+    }
+
     /**
      * Builds the service, without calling the store.
      *
@@ -135,7 +145,7 @@ public final class SecretServiceBuilder {
             throw new IllegalArgumentException("The stale-if-error limit is negative: " + staleIfError);
         }
         return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener,
-                new RefreshPolicy(refreshInterval, refreshAhead, staleIfError), clock);
+                new RefreshPolicy(refreshInterval, refreshAhead, staleIfError), clock, random);
     }
 
     private Optional<ExternalSecrets> externalSecrets() {

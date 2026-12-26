@@ -23,8 +23,8 @@ class RefreshTimerTest {
     private final TestClock clock = new TestClock();
 
     @ParameterizedTest
-    @CsvSource({"0, PT10M", "0.5, PT9M30S", "0.999, PT9M0.06S"})
-    void isDueAtARandomMomentOfTheLastTenth(double random, Duration expected) {
+    @CsvSource({"0, PT10M", "0.5, PT9M51.6828S", "0.9, PT9M32.3694S", "0.99, PT9M4.7382S", "0.999, PT9M"})
+    void isDueAtAMomentThatIsMoreLikelyCloserToTheEnd(double random, Duration expected) {
         RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), true, Duration.ZERO), random);
 
         clock.advance(expected.minus(MILLISECOND));
@@ -75,7 +75,7 @@ class RefreshTimerTest {
     }
 
     @Test
-    void ignoresAFailureAfterANewerAnswer() {
+    void ignoresAFailureWhenNoRefreshIsDue() {
         RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ofHours(1)), 0);
 
         timer.postpone();
@@ -84,6 +84,17 @@ class RefreshTimerTest {
         assertThat(timer.isDue()).isFalse();
         clock.advance(MILLISECOND);
         assertThat(timer.isUsable()).isFalse();
+    }
+
+    @Test
+    void ignoresAnAnswerOlderThanTheLast() {
+        RefreshTimer timer = new RefreshTimer(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ZERO), clock, () -> 0);
+        timer.restart(new Answer(Optional.empty(), clock.instant(), 2));
+
+        timer.restart(new Answer(Optional.empty(), clock.instant().plus(Duration.ofHours(1)), 1));
+
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(timer.isDue()).isTrue();
     }
 
     @Test

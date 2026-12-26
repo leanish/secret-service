@@ -16,8 +16,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -141,10 +141,8 @@ class RefreshingByTimeTest {
         scenario.clock().advance(INTERVAL);
         Future<String> refreshing = refreshSlowly(executor);
 
-        Future<String> other = threads.submit(() -> executor.run(Scenario.rejecting()));
+        Future<String> other = runUntilItWaits(executor);
 
-        assertThatThrownBy(() -> other.get(100, TimeUnit.MILLISECONDS))
-                .isInstanceOf(TimeoutException.class);
         store.answer.countDown();
         assertThat(refreshing.get()).isEqualTo("v1");
         assertThat(other.get()).isEqualTo("v1");
@@ -172,17 +170,16 @@ class RefreshingByTimeTest {
         Future<String> first = refreshSlowly(executor);
         List<Future<String>> others = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
-            others.add(threads.submit(() -> executor.run(Scenario.rejecting())));
+            others.add(runUntilItWaits(executor));
         }
 
-        assertThatThrownBy(() -> others.getFirst().get(100, TimeUnit.MILLISECONDS))
-                .isInstanceOf(TimeoutException.class);
         store.answer.countDown();
 
         assertThatThrownBy(first::get).cause().isSameAs(store.failure.orElseThrow());
         for (Future<String> other : others) {
-            assertThatThrownBy(other::get).hasCauseInstanceOf(RuntimeException.class);
+            assertThatThrownBy(other::get).hasCauseInstanceOf(SecretStoreException.class);
         }
+        assertThat(store.calls).hasValue(1);
         store.failure = Optional.empty();
         scenario.rotate();
         assertThat(executor.run(Scenario.rejecting())).isEqualTo("v1");
@@ -215,15 +212,31 @@ class RefreshingByTimeTest {
         return run;
     }
 
+    /** Starts a run that can't go on until the store answers another one. */
+    private Future<String> runUntilItWaits(SecretExecutor<SimpleSecret> executor) {
+        AtomicReference<Thread> running = new AtomicReference<>(Thread.currentThread());
+        Future<String> run = threads.submit(() -> {
+            running.set(Thread.currentThread());
+            return executor.run(Scenario.rejecting());
+        });
+        while (running.get().getState() != Thread.State.WAITING) {
+            assertThat(run).isNotDone();
+            Thread.onSpinWait();
+        }
+        return run;
+    }
+
     private final class SlowStore implements SecretStore {
 
         private final CountDownLatch asked = new CountDownLatch(1);
         private final CountDownLatch answer = new CountDownLatch(1);
+        private final AtomicInteger calls = new AtomicInteger();
         private volatile boolean slow;
         private volatile Optional<RuntimeException> failure = Optional.empty();
 
         @Override
         public Optional<StoredSecret> getCurrent(String secretName) {
+            calls.incrementAndGet();
             if (slow) {
                 asked.countDown();
                 try {
