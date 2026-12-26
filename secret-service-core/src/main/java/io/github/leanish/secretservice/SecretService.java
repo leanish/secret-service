@@ -5,8 +5,6 @@
  */
 package io.github.leanish.secretservice;
 
-import java.util.Map;
-
 /**
  * Turns configuration properties into executors that run code with a secret.
  *
@@ -23,12 +21,6 @@ public interface SecretService {
     static SecretServiceBuilder builder() {
         return new SecretServiceBuilder();
     }
-
-    /**
-     * An executor builder for a secret that is a JSON object of strings. The map can't be changed and its
-     * {@code toString} masks the values.
-     */
-    SecretExecutorBuilder<Map<String, String>> executorBuilderFor(String propertyName);
 
     /**
      * An executor builder for a typed secret: {@link SimpleSecret}, {@link CredentialsSecret}, {@link JwtSecret},

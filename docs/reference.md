@@ -81,7 +81,7 @@ A property that starts with the prefix is a reference: with `DB_CREDENTIALS` set
 | `SimpleSecret` | `{"secret": "…"}` |
 | `CredentialsSecret` | `{"username": "…", "password": "…"}` |
 | `JwtSecret` | `{"JWT_SECRET": "…"}` |
-| `Map<String, String>` | any object of strings; `executorBuilderFor(property)` without a type |
+| `Map` | any object of strings |
 | `RawSecret` | anything, not parsed, such as a key stored as plain text |
 | your own class | an object Jackson can bind, with snake_case names |
 
