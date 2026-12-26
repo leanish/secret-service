@@ -44,6 +44,7 @@ final class Scenario implements SecretLifecycleListener {
                 .externalReferencePrefix(PREFIX)
                 .lifecycleListener(this)
                 .clock(clock)
+                .nanoTime(clock::nanoTime)
                 .random(() -> 0.5);
     }
 

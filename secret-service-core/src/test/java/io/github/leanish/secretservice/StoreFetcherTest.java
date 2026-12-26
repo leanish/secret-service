@@ -67,12 +67,12 @@ class StoreFetcherTest {
 
     @Test
     void sharesACallBetweenFetchesAtTheSameTime() throws Exception {
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock::moment);
         List<Future<Answer>> fetches = fetchTogether(fetcher);
 
         for (Future<Answer> fetch : fetches) {
             assertThat(fetch.get().secret().orElseThrow().payload()).isEqualTo("answer 1");
-            assertThat(fetch.get().fetchedAt()).isEqualTo(clock.instant());
+            assertThat(fetch.get().fetchedAt()).isEqualTo(clock.moment());
         }
         assertThat(calls).hasValue(1);
     }
@@ -80,10 +80,10 @@ class StoreFetcherTest {
     @Test
     void callsAgainForALaterFetchWhateverTheClockDoes() {
         answer.countDown();
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock::moment);
 
         fetcher.fetch("a", Stage.CURRENT);
-        clock.advance(Duration.ofHours(-1));
+        clock.moveDate(Duration.ofHours(-1));
         fetcher.fetch("a", Stage.CURRENT);
 
         assertThat(calls).hasValue(2);
@@ -92,7 +92,7 @@ class StoreFetcherTest {
     @Test
     void callsAgainAfterTheClockFailed() {
         answer.countDown();
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock::moment);
         clock.beforeNextReading(() -> {
             throw new IllegalStateException("the clock is broken");
         });
@@ -112,7 +112,7 @@ class StoreFetcherTest {
         answer.countDown();
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
             throw new StackOverflowError();
-        }), clock);
+        }), clock::moment);
 
         assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
         assertThatThrownBy(() -> fetcher.fetch("a", Stage.CURRENT)).isInstanceOf(StackOverflowError.class);
@@ -121,7 +121,7 @@ class StoreFetcherTest {
 
     @Test
     void keepsSecretsAndVersionsApart() throws Exception {
-        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock);
+        StoreFetcher fetcher = new StoreFetcher(store(() -> { }), clock::moment);
         Future<Answer> first = threads.submit(() -> fetcher.fetch("a", Stage.CURRENT));
         await(called);
 
@@ -144,7 +144,7 @@ class StoreFetcherTest {
                 IllegalStateException.class, new IllegalStateException("s3cr3t")).get(type);
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
             throw original;
-        }), clock);
+        }), clock::moment);
 
         List<Throwable> failures = new ArrayList<>();
         for (Future<Answer> fetch : fetchTogether(fetcher)) {
@@ -163,7 +163,7 @@ class StoreFetcherTest {
     void releasesTheOthersWhenTheStoreEndsInAnError() throws Exception {
         StoreFetcher fetcher = new StoreFetcher(store(() -> {
             throw new StackOverflowError();
-        }), clock);
+        }), clock::moment);
         List<Future<Answer>> fetches = fetchTogether(fetcher);
 
         assertThatThrownBy(fetches.getFirst()::get).hasCauseInstanceOf(StackOverflowError.class);

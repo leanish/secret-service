@@ -12,6 +12,8 @@ import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -26,6 +28,7 @@ public final class SecretServiceBuilder {
     private boolean refreshAhead = true;
     private Duration maxAgeIfError = Duration.ofHours(1);
     private Clock clock = Clock.systemUTC();
+    private LongSupplier nanoTime = System::nanoTime;
     private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
 
     SecretServiceBuilder() { }
@@ -104,9 +107,18 @@ public final class SecretServiceBuilder {
         return this;
     }
 
-    /** Times {@link #refreshInterval} and {@link #maxAgeIfError}. The system's UTC clock by default. */
+    /**
+     * Says the date when timing {@link #refreshInterval} and {@link #maxAgeIfError}. The system's UTC clock by default.
+     * {@link System#nanoTime()} times them too, and the longer time counts, so stopping this clock doesn't stop them.
+     */
     public SecretServiceBuilder clock(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock");
+        return this;
+    }
+
+    /** Replaces {@link System#nanoTime()}. For tests. */
+    SecretServiceBuilder nanoTime(LongSupplier nanoTime) {
+        this.nanoTime = nanoTime;
         return this;
     }
 
@@ -139,14 +151,20 @@ public final class SecretServiceBuilder {
         if (maxAgeIfError.isNegative()) {
             throw new IllegalArgumentException("The maximum age if a refresh fails is negative: " + maxAgeIfError);
         }
-        return new DefaultSecretService(propertySource, externalSecrets(), lifecycleListener,
-                new RefreshPolicy(refreshInterval, refreshAhead, maxAgeIfError), clock, random);
+        Supplier<Moment> now = now(clock, nanoTime);
+        return new DefaultSecretService(propertySource, externalSecrets(now), lifecycleListener,
+                new RefreshPolicy(refreshInterval, refreshAhead, maxAgeIfError), now, random);
     }
 
-    private Optional<ExternalSecrets> externalSecrets() {
+    /** Takes its sources as arguments, so that changing the builder later doesn't change a service it built. */
+    private static Supplier<Moment> now(Clock clock, LongSupplier nanoTime) {
+        return () -> new Moment(clock.instant(), nanoTime.getAsLong());
+    }
+
+    private Optional<ExternalSecrets> externalSecrets(Supplier<Moment> now) {
         return store == null || externalReferencePrefix == null
                 ? Optional.empty()
-                : Optional.of(new ExternalSecrets(externalReferencePrefix, new StoreFetcher(store, clock)));
+                : Optional.of(new ExternalSecrets(externalReferencePrefix, new StoreFetcher(store, now)));
     }
 
     static void requirePositive(Duration refreshInterval) {

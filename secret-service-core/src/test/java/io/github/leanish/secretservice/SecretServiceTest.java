@@ -177,6 +177,7 @@ class SecretServiceTest {
                     .store(store)
                     .externalReferencePrefix("stored:")
                     .clock(clock)
+                    .nanoTime(clock::nanoTime)
                     .random(() -> 0.5)
                     .build()
                     .executorBuilderFor("any", SimpleSecret.class)
