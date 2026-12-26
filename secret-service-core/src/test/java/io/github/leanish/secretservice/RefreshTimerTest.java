@@ -100,13 +100,32 @@ class RefreshTimerTest {
         assertThat(timer.isUsable(schedule)).isFalse();
     }
 
-    @Test
-    void takesTheLongestIntervalWhenTheClockGoesBack() {
-        RefreshTimer timer = read(new RefreshPolicy(Duration.ofSeconds(Long.MAX_VALUE), true, Duration.ZERO), 0);
-
-        clock.advance(Duration.ofSeconds(-2));
-
+    @ParameterizedTest
+    @CsvSource({"PT10M", "PT2562047788015215H30M7S"})
+    void isDueAtOnceButUsableWhenTheClockGoesBack(Duration interval) {
+        RefreshTimer timer = read(new RefreshPolicy(interval, true, Duration.ZERO), 0);
         assertThat(timer.isDue(schedule)).isFalse();
+
+        clock.advance(MILLISECOND.negated());
+
+        assertThat(timer.isDue(schedule)).isTrue();
+        assertThat(timer.isUsable(schedule)).isTrue();
+    }
+
+    @Test
+    void isDueAtOnceWhenTheClockGoesBackToBeforeTheLastFailure() {
+        RefreshTimer timer = read(new RefreshPolicy(Duration.ofMinutes(10), false, Duration.ofHours(1)), 0);
+        clock.advance(Duration.ofMinutes(20));
+        schedule = timer.retryingLater(schedule, true);
+
+        clock.advance(MILLISECOND.negated());
+        assertThat(timer.isDue(schedule)).isTrue();
+        schedule = timer.retryingLater(schedule, true);
+
+        clock.advance(Duration.ofMinutes(40));
+        assertThat(timer.isUsable(schedule)).isTrue();
+        clock.advance(MILLISECOND);
+        assertThat(timer.isUsable(schedule)).isFalse();
     }
 
     @Test
