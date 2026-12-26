@@ -28,8 +28,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import io.github.leanish.secretservice.testkit.InMemorySecretStore;
 import io.github.leanish.secretservice.Scenario.Rejected;
+import io.github.leanish.secretservice.testkit.InMemorySecretStore;
 
 class SecretServiceTest {
 
