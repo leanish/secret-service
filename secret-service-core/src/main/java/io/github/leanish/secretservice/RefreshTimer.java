@@ -55,19 +55,27 @@ final class RefreshTimer {
     }
 
     boolean isDue(Schedule schedule) {
-        return policy.interval() != null && (hasPassed(schedule.waitingSince(), schedule.pause()) || !isUsable(schedule));
+        if (policy.interval() == null) {
+            return false;
+        }
+        Instant now = clock.instant();
+        return hasPassed(schedule.waitingSince(), schedule.pause(), now) || !isUsable(schedule, now);
     }
 
     /** Whether the version can be used without waiting for a refresh: it's in time, or the last refresh failed recently. */
     boolean isUsable(Schedule schedule) {
-        Duration interval = policy.interval();
-        return interval == null
-                || !hasPassed(schedule.readAt(), interval)
-                || (schedule.failing() && !hasPassed(schedule.readAt(), policy.maxAgeIfError()));
+        return isUsable(schedule, clock.instant());
     }
 
-    private boolean hasPassed(Instant since, Duration time) {
-        return Duration.between(since, clock.instant()).compareTo(time) >= 0;
+    private boolean isUsable(Schedule schedule, Instant now) {
+        Duration interval = policy.interval();
+        return interval == null
+                || !hasPassed(schedule.readAt(), interval, now)
+                || (schedule.failing() && !hasPassed(schedule.readAt(), policy.maxAgeIfError(), now));
+    }
+
+    private static boolean hasPassed(Instant since, Duration time, Instant now) {
+        return Duration.between(since, now).compareTo(time) >= 0;
     }
 
     /**
