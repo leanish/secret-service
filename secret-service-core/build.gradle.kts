@@ -5,5 +5,5 @@ dependencies {
     implementation("tools.jackson.core:jackson-databind")
 
     testImplementation(project(":secret-service-testkit"))
-    testImplementation("org.awaitility:awaitility:4.3.0")
+    testImplementation("org.awaitility:awaitility:4.4.1")
 }
