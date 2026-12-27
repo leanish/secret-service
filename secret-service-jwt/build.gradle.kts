@@ -7,5 +7,5 @@ dependencies {
     implementation("tools.jackson.core:jackson-databind")
 
     testImplementation(project(":secret-service-testkit"))
-    testImplementation("com.nimbusds:nimbus-jose-jwt:10.11")
+    testImplementation("com.nimbusds:nimbus-jose-jwt:10.11.1")
 }
