@@ -3,7 +3,7 @@ description = "Reads secret-service's secrets from AWS Secrets Manager."
 dependencies {
     api(project(":secret-service-core"))
 
-    api(platform("software.amazon.awssdk:bom:2.61.4"))
+    api(platform("software.amazon.awssdk:bom:2.61.7"))
     api("software.amazon.awssdk:secretsmanager") {
         // The store only uses the synchronous client.
         exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
